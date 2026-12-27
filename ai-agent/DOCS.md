@@ -1,0 +1,585 @@
+# AI Agent
+
+Runs two command-line agents inside Home Assistant, **Claude Code** and **Google
+Antigravity**, with one console for talking to either, a terminal, and an HTTP API for
+sending prompts and collecting the results.
+
+Both are always installed and work at the same time. Each has its own sign-in, its own
+conversations, its own allowance and its own updates; skills are shared.
+
+Everything lives in the add-on's own `/data` volume. No Home Assistant folder is
+mapped, and nothing else needs filesystem access.
+
+## Hardware requirements
+
+**Check this before installing.** Antigravity runs on any x86-64 or ARM64 machine.
+Claude Code ships as a native binary that
+requires the **AVX** instruction set. Without it the binary is killed the moment
+it starts, and [Anthropic documents no
+workaround](https://code.claude.com/docs/en/troubleshoot-install#illegal-instruction).
+
+Run this on the machine that hosts Home Assistant, or in this add-on's terminal:
+
+```bash
+grep -m1 -ow avx /proc/cpuinfo || echo "no AVX: Claude Code cannot run here"
+```
+
+Also needed: **x86-64 or ARM64**, and **4 GB+ RAM** — a large skill spawns
+subagents, so a 2 GB box will not do.
+
+### What lacking AVX looks like
+
+Running `claude` prints `Illegal instruction (core dumped)`, and the add-on log says at
+start: `This CPU reports no AVX support, so Claude Code cannot run here.` Through the job
+API the same failure appears as `"exit_code": -4`. Antigravity keeps working.
+
+### Which processors are affected
+
+AVX arrived with Intel Sandy Bridge and AMD Bulldozer in 2011, so most desktop
+and laptop chips from 2011 onward have it. The exceptions are the low-power
+lines: AMD Bobcat (E-350, E-450, C-60 and similar) and the Intel Atom and
+Celeron parts of that era never got AVX, whatever year the machine was sold.
+Those chips are common in the small, quiet boxes people pick for Home Assistant,
+which is exactly where this bites.
+
+On a **virtual machine** the CPU may support AVX while the hypervisor hides it
+behind a generic model such as `kvm64` or `qemu64`. That case is fixable: set the
+guest CPU type to `host` and reboot the guest. In Proxmox this is
+**VM → Hardware → Processors → Type**.
+
+On **bare metal without AVX** there is nothing to configure. The remaining
+options are to host Home Assistant on a machine that has AVX, or to run this
+add-on's image as a plain Docker container on another machine that does — it does
+not depend on the Supervisor, and needs only a `/data` volume holding an
+`options.json`.
+
+## Install
+
+1. **Settings → Add-ons → Add-on Store → ⋮ → Repositories**, and add
+   `https://github.com/paradoxm/ha-addon-ai-agent`.
+2. Install *AI Agent*. The image is built on the Home Assistant machine, so the first
+   install takes a few minutes.
+3. Start it and open **Web UI**. At first start the add-on downloads both agents into
+   `/data`, a few hundred megabytes; until that is done the version reads *not installed*.
+4. Sign in to the agents you want, as below. Either works without the other.
+
+### Signing in to Claude Code
+
+In **Terminal**, run `claude`, choose your account, open the link it prints on any
+machine, and paste the code back. `claude auth status` says whose account it is, and
+`claude auth logout` signs out. Requires a Pro, Max, Team or Enterprise plan.
+
+### Signing in to Antigravity
+
+In **Terminal**, run `agy login --no-browser`, open the link it prints on any machine,
+sign in with Google, and paste the code back. `agy login --status` says whether it is
+signed in.
+
+### Staying signed in
+
+A sign-in is needed once: it is kept in `/data`, so it outlives restarts and updates and
+goes into the backups. The add-on keeps both alive while nobody uses them. For Claude Code
+it renews the token itself before it can expire; for Antigravity it runs a request that
+spends no allowance (`agy models`) every three hours, and `agy` renews its own token.
+
+## The console
+
+The name at the top is the choice of agent. Changing it changes the whole page: the
+conversation, the models, efforts and modes on offer, the limits, the settings and the
+versions. The add-on remembers the choice. A turn the other agent is in the middle of
+carries on, and is there when you switch back.
+
+It is not a separate chat bolted on the side: every message is a headless CLI run against
+the agent's own sessions, so a conversation started here continues in the terminal with
+`claude --resume <id>` or `agy --conversation <id>`.
+
+- **Enter** sends, **Shift+Enter** starts a new line.
+- The reply streams in as it is written. **Cancel** on the in-flight reply stops it,
+  which is what `Esc` does in the terminal.
+- Sending while the agent is still answering **queues** the message. Queued messages
+  are listed under the composer in the order they will run, and each resolves the
+  conversation to continue at the moment it starts — so a queued message joins the
+  conversation rather than forking a new one.
+- **Model**, **effort** and **permission mode** sit in the conversation's header.
+  They default to the add-on's options and apply to the next message only.
+- **New chat** starts a fresh conversation — the equivalent of `/clear`, which has
+  no headless form: a conversation with nothing to resume simply is a new one.
+- The **magnifier** opens the conversation list with a filter box. Opening one is
+  `/resume`. A conversation can be renamed there, or by clicking the name in the
+  header. Claude Code keeps the name in its own transcript; Antigravity has no such
+  command, so the add-on keeps it. Antigravity's list holds the conversations started
+  through this add-on. The **bin** removes one for good, and asks first: it
+  becomes a red tick, and only the second press deletes. A conversation with a
+  turn in flight is refused — that transcript is open in the CLI.
+- Under the transcript is **how much of the context window is left**. Past 50% a
+  **Compact** button appears and runs `/compact`. Where the agent does not report the
+  figure, the button appears once the conversation is long.
+- Beside it, a count of **unread notices**: what the CLI reported alongside the
+  conversation rather than as part of it — a refused request, an unknown command, a
+  tool call that failed, an API error. They are one click away and never join the
+  message flow, the ones you have not seen are marked, and once they have all been
+  read the count is not shown at all.
+- Claude Code records a slash command, its output, injected reminders and its own
+  "No response requested." as ordinary messages too. Those are filtered out
+  entirely, since none of them is anything either of you said.
+
+`/compact` summarises the conversation, but it cannot shrink the fixed overhead —
+the system prompt, tool definitions and skill metadata — which is most of the cost
+of a short conversation. On a two-turn conversation the figure barely moves. That is
+why the button only appears once the conversation itself is the bulk of the window.
+
+### Settings
+
+**Settings** opens seven tabs, on **Usage**. All but **Skills** are about the agent on
+show:
+
+- **Usage** — the windows of the plan's allowance: five hours and a week for Claude Code,
+  a week for Antigravity. What is used, when it comes back, and the figure it stops at,
+  marked on the bar. Green, amber past 70 per cent, red past 90 — and red for the window
+  that is holding work up, whatever figure that is at.
+- **Skills** — everything below.
+- **Permissions** — the agent's settings file, validated as JSON before it is saved:
+  `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`.
+- **MCP** — every configured server with a switch. For Claude Code, switching one off
+  runs `claude mcp remove` and keeps the definition in `/data/mcp-off.json`, and switching
+  it on puts it back; Antigravity has its own switch, which is used as it is. The list
+  shows the name, the transport and the command or address — never an `env`, a header or a
+  URL's query string, which is where keys live. Add a server in the terminal with
+  `claude mcp add` or `agy mcp add`.
+- **Memory** — the instructions read before every conversation here: `~/.claude/CLAUDE.md`
+  or `~/.gemini/GEMINI.md`.
+- **Config** — the agent's own configuration file: `~/.claude.json` or `~/.gemini/config/mcp_config.json`.
+  Validated as JSON, saved verbatim, and refused while that agent is working. It can hold
+  credentials.
+- **Updates** — the CLI's versions and the install, described below.
+
+### On a phone
+
+The same page. Below 860 pixels the readings and the five actions collapse into one
+drawer behind a single button, the conversation's model, effort and mode fold behind
+a chip that reads `opus · medium · manual`, and the token count appears — in short
+form — only once the window is more than half used. What is left is the transcript
+and the box you type into, which is what a phone is for.
+
+The Home Assistant app shows this add-on's UI in a webview, so the phone gets the web
+page. There is no separate app to install, and nothing here needs one.
+
+## Managing skills
+
+**Settings → Skills** lists every installed skill with its description, file count,
+size and last change, and lets you:
+
+- **install or replace** one by dropping a `.tar.gz` on the upload area;
+- **download** one as a `.tar.gz`, so a copy exists outside the add-on;
+- **delete** one, which takes two clicks: the first arms the button, the second
+  removes the skill.
+
+The archive must contain `SKILL.md` at its top level. A single wrapping folder is
+unwrapped automatically, so both of these work:
+
+```
+skill.tar.gz → SKILL.md, references/, scripts/
+skill.tar.gz → my-skill/SKILL.md, my-skill/references/
+```
+
+**The name is not asked for.** It comes from `name:` in the archive's `SKILL.md`,
+and failing that from the wrapping folder — the skill already carries its name, so
+typing a second one only invites a mismatch between what the UI lists and what
+the agents load. Uploading a name that already exists replaces it.
+
+### How the agents find them
+
+Skills land in `/data/home/.agents/skills/<name>/`, which Antigravity reads as it is;
+`~/.claude/skills`, where Claude Code looks, is a link to the same folder. Each job is a
+fresh CLI process, so a newly uploaded skill is picked up by the next run.
+
+### Will an add-on update wipe them?
+
+No. `/data` is a persistent volume that Home Assistant keeps across restarts and
+add-on updates, and it is included in Home Assistant backups.
+
+Uninstalling the add-on does remove the volume. If a skill exists only here, use
+**download** to keep a copy.
+
+## Configuration
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `default_agent` | `claude` | Who answers a request that names no agent: `claude` or `antigravity`. |
+| `claude_model` | `default` | Default for jobs that do not name one. See below. |
+| `claude_effort` | `medium` | How long it thinks before answering: `low`, `medium`, `high`, `xhigh`, `max`. |
+| `claude_permission_mode` | `manual` | What it may do unasked: `manual`, `plan`, `acceptEdits`, `auto`, `dontAsk`. `bypassPermissions` is deliberately not offered. |
+| `antigravity_model` | `default` | A name from `agy models`, or `default` for its own choice. |
+| `antigravity_effort` | `medium` | The same five levels. |
+| `antigravity_permission_mode` | `accept-edits` | `accept-edits` writes files and runs commands in the container without asking, `default` refuses what it would have asked about, `plan` only plans. |
+| `api_token` | empty | Required before the API accepts traffic from the network. See below. |
+| `timeout_minutes` | `90` | A run past this is killed and the job marked failed. |
+| `synced_plugins` | `false` | Claude Code only. Plugins claude.ai syncs to the account stay disabled unless switched on by hand with `claude plugin enable <name>@synced`. `true` leaves them as they come. |
+| `max_parallel` | `5` | How many turns run at once. Different conversations run side by side; one conversation's turns still run in order. `1` is the old one-at-a-time queue. |
+| `auto_update` | `true` | Install a newer CLI by itself. See below. |
+| `session_threshold` | `90` | Per cent of the five-hour window at which work stops. Claude Code only. |
+| `week_threshold` | `90` | Per cent of the weekly window at which work stops. |
+| `guard_limits` | `true` | Act on those figures, rather than only report them. |
+| `usage_check_seconds` | `180` | The allowance is read no more often than this. |
+| `update_channel` | `latest` | Claude Code only. `latest` takes every release; `stable` runs about a week behind and skips releases with major regressions. |
+
+The model, effort and permission mode are **defaults**, not limits: the console
+and the API both override them per message. A value outside the documented set is
+refused with `400` rather than passed to the CLI to fail there.
+
+A mode your plan does not include fails when it is used, and the failure is
+reported on that turn. The add-on cannot grey it out in advance: what the CLI
+reports at the start of a session is the mode in force and the protocol features
+available, not the account's entitlements.
+
+### Choosing a model
+
+For Claude Code (Antigravity's own list comes from `agy models`):
+
+| Value | What it is |
+| --- | --- |
+| `default` | whatever the agent itself recommends |
+| `opus` | most capable |
+| `sonnet` | cheaper and faster |
+| `haiku` | cheapest and fastest |
+| `fable` | most expensive |
+
+`default` is not a model. It is the absence of `--model`, which is what the app does
+when nothing is picked there: the CLI uses the model it recommends, and a release
+that moves the recommendation moves this with it. The rest are aliases rather than
+pinned ids, each pointing at the newest model of its tier — so the list cannot go
+stale either way, but only `default` follows a change of tier.
+
+**This is only the default.** Any job can override it, which is the point when a
+task is simple enough that the cheapest tier will do:
+
+```json
+{"agent": "claude", "prompt": "Rename these files consistently.", "model": "haiku", "start": true}
+```
+
+The per-job field is a free string, so a full name such as `claude-sonnet-5` works
+there too when a specific version matters.
+
+### Keeping the agents up to date
+
+**Settings → Updates** is where this lives: the installed version, what the channel
+currently offers, where the binary actually resolved to, what the last install did,
+and the two buttons — *check now*, which is the only thing here that reaches the
+network, and *Update*. A version waiting to be installed is announced in the
+masthead, so it is not something you have to go looking for. With `auto_update` on,
+the add-on also checks at start and once a day and installs the newest release on
+the chosen channel, each agent on its own.
+
+Both CLIs live in `~/.local/bin` — inside `/data`, so **an update outlives a restart**.
+Claude Code updates with `claude install <channel>`; Antigravity's build is downloaded from
+Google's release manifest and checked against its SHA-512 before it replaces the old one.
+`GET /version` gives the resolved path in `binary`.
+
+An install takes roughly half a minute. It runs in the background and its progress
+is written to `/data/update-<agent>.json`, so:
+
+- closing or reloading the page loses nothing — the banner and the button are
+  rendered from the server's state, not from the tab that started it;
+- if the add-on restarts mid-install, the run is reported as `interrupted` rather
+  than being left as `running` forever;
+- the result of the last update stays visible until the next one.
+
+Updating an agent is refused while that agent is working, so its program is never swapped
+out from under a run; the other is not held up. The automatic check simply tries again on its next pass.
+
+### Reaching the API from another add-on
+
+With `api_token` empty the API binds to localhost only. The web UI still works —
+nginx reaches it internally and supplies the token, so the browser never holds
+one — but nothing outside the container can connect.
+
+To let another add-on call it:
+
+1. **Invent the token yourself** and put it in the `api_token` option. Nothing
+   issues it: it is not a Home Assistant access token and not an API key of either provider,
+   just a shared secret between the caller and this add-on. Generate one with
+   `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`, or use any
+   long random string.
+2. Save the configuration and restart the add-on.
+3. Map port `7682` in the add-on's **Network** section.
+4. Call `http://<home-assistant-ip>:7682/` with
+   `Authorization: Bearer <the same value>`.
+
+Wherever `$TOKEN` appears below, it is that value.
+
+A note on addressing by hostname instead: add-ons installed from a repository get
+`{hashed-repo-id}_ai_agent`, not `local_ai_agent`, so the name is not
+predictable. The published port is the reliable route.
+
+## API
+
+Every route except `GET /ping` needs `Authorization: Bearer <api_token>` once a
+token is set. Requests must carry a `Content-Length`; chunked bodies are rejected
+with `411` rather than silently arriving empty.
+
+**Choosing the agent.** `POST /jobs` and `POST /chat` take `"agent": "claude"` or
+`"antigravity"` in the body; `/health`, `/version`, `/update`, `/settings`, `/files`,
+`/mcp` and `/usage` take `?agent=`. Without it a job that `resume`s a conversation goes to
+the agent the conversation belongs to, the console's own messages go to the agent on show,
+and everything else goes to `default_agent`. Naming one agent and resuming the other's
+conversation is refused with `409`. A job reports its `agent` back.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/ping` | Liveness only, no token, no detail — for a watchdog |
+| `GET` | `/health` | The agent, both agents' names, version, sign-in state, skill count, queue depth and turns running, update state |
+| `GET` | `/version` | Installed and available versions, and the resolved binary path |
+| `GET` | `/update` | Progress or result of the most recent update |
+| `POST` | `/update?target=` | Start an update. `target` is `latest`, `stable` or a version; defaults to `update_channel`. Returns `202` at once |
+| `GET` | `/settings` | The agent's settings file and its path |
+| `PUT` | `/settings` | Replace it. The body is the raw file; invalid JSON is refused with `400` |
+| `GET` | `/files` | The files this add-on will edit: `config` and `memory` |
+| `GET` | `/files/<key>` | One of them, as text |
+| `PUT` | `/files/<key>` | Replace it. The body is the raw file; `config` is checked as JSON and refused while a job runs |
+| `GET` | `/mcp` | Configured MCP servers: name, scope, transport, command, and whether it is on |
+| `POST` | `/mcp/<name>` | `{"enabled": true\|false}` — moves the server between the CLI's config and the add-on's store |
+| `GET` | `/skills` | Installed skills with metadata |
+| `POST` | `/skills?name=<name>` | Install or replace; body is the `.tar.gz`. `name` is optional — without it the name comes from `SKILL.md` |
+| `GET` | `/skills/<name>/archive` | Download the skill as `.tar.gz` |
+| `DELETE` | `/skills/<name>` | Remove a skill |
+| `GET` | `/chat` | The conversation: its id and name, the transcript, the queue, a failed turn, notices, context left |
+| `POST` | `/chat` | Send a message. Same body as a job, started at once |
+| `GET` | `/chat/sessions` | Every conversation on disk, and which one is current |
+| `POST` | `/chat/agent` | `{"agent": …}` — which agent the console shows |
+| `POST` | `/chat/new` | Forget the current conversation, so the next message starts one |
+| `POST` | `/chat/resume` | `{"session": …}` — continue that conversation |
+| `POST` | `/chat/rename` | `{"session": …, "title": …}`. `201` with a job for Claude Code, `200` with the new title for Antigravity |
+| `DELETE` | `/chat/sessions/<id>` | Delete a conversation — its transcript, which is the only place it lives |
+| `POST` | `/chat/compact` | Runs `/compact` on the current conversation |
+| `POST` | `/jobs` | `{"agent": …, "prompt": …, "model": …, "start": true}` |
+| `PUT` | `/jobs/<id>/files/<name>` | Upload an input file; body is the raw file |
+| `POST` | `/jobs/<id>/start` | Queue a job created without `start` |
+| `POST` | `/jobs/<id>/cancel` | Stop a run, or drop it from the queue |
+| `POST` | `/jobs/<id>/pause` | Freeze the run and its subagents. Spends nothing, loses nothing, and the timeout stops counting |
+| `POST` | `/jobs/<id>/resume` | Let it carry on |
+| `GET` | `/usage` | How much of the plan's allowance is gone (`session` is `null` for Antigravity), when each resets, and whether that is `enough` to work on — each window against its own figure, `session_threshold` and `week_threshold` |
+| `GET` | `/jobs/<id>` | Status, result or error, and produced files. While it runs, also `partial` and `activity` |
+| `GET` | `/jobs/<id>/files/<path>` | Download a produced file |
+| `DELETE` | `/jobs/<id>` | Delete the job and its files |
+| `GET` | `/jobs` | All jobs, newest first |
+| `PUT` | `/state/<key>` | Keep a JSON object of your own under a name you choose |
+| `PATCH` | `/state/<key>` | Change part of it and leave the rest alone. `null` takes a field out |
+| `GET` | `/state/<key>` | Read it back exactly as it was left |
+| `DELETE` | `/state/<key>` | Forget it |
+| `GET` | `/state` | The keys in use |
+
+`status` moves through `created` → `queued` → `running` → `done` or `failed`.
+Poll `GET /jobs/<id>`; there is no callback. While a job runs, that answer also
+carries `partial` — the reply as far as it has been written — and `activity`, the last
+few tool calls with the file or command each was pointed at. That is what a caller
+shows someone who is waiting: a long run is often quiet for minutes at a time.
+
+A job may carry `agent`, `effort`, `permission_mode`, `resume`, `source`, `title`, `lean`,
+`system_prompt` and `tools` alongside `prompt` and `model`. `{job_dir}` and `{job_id}` in a prompt are replaced with the job's own
+directory and id when it is created, which is how a prompt names the folder its
+uploads are in. `source` says who sent the job: the console leaves it alone, and
+anything else — a script driving the API, say — names itself, which keeps its
+turns and its conversation out of the console's window. A chat job with a `source` of
+its own and no `resume` starts a new conversation rather than continuing the one the
+console is showing; the id comes back as `session_id` as soon as the CLI says which
+conversation it is working in — seconds in, not at the end, so a caller can carry the work
+on even if the turn is cut short — and passing it as `resume` on the next turn is what makes
+a bot's exchange one conversation. `title` is what to call that new conversation, applied
+while the first turn is still running: a conversation opened by a skill is otherwise listed
+under the skill's own opening lines, the same ones for every conversation it opens. It is
+ignored by a turn that resumes a conversation, which has a name already, and by a job that
+is not a chat turn, whose session nothing lists. Renaming one later is `POST /chat/rename`. The chat routes are the same machinery with `chat: true` set.
+
+`lean: true` is a turn that only has to talk: no built-in tools, no skills or slash
+commands, no MCP servers. Most of what an agent sends with every turn is the description
+of what it can do — some 25,000 tokens — and a question to a voice assistant needs none of
+it, so a lean turn answers seconds sooner. `system_prompt` replaces the agent's
+own system prompt (up to 20,000 characters); it is not kept with the conversation, so a
+caller resuming one sends it again on every turn. The two go together naturally but either
+works alone.
+
+`tools` is a list of built-in tools the turn keeps, in place of the whole set — `["WebSearch"]`
+for a lean voice turn that may still look things up, `[]` for none. Claude Code's names work
+for both agents: the common ones are translated for Antigravity. A tool named there is
+also allowed without asking, so it works under `dontAsk` too.
+
+Turns of different conversations run at the same time, up to `max_parallel` of them; past
+that they wait in order. A conversation takes its turns one at a time whatever the setting:
+a turn that `resume`s a conversation waits while another turn of it runs, and the console's
+own turns are one conversation for this purpose. A one-off job and a caller's first message
+open something new, so they never wait behind anything but the limit. `GET /health` reports
+`jobs_running`, `max_parallel` and `queued`; the CLI is updated only when no turn runs.
+
+### The plan's allowance
+
+With **Act on the limit** on — it is, by default — the add-on watches the account's own
+usage figures and acts on them itself, because it owns the process and nothing else can
+stop the CLI the moment a wall appears:
+
+- a turn is **refused** with `429` when a window is already past its own figure, and the
+  answer says which window, how full, and when it resets;
+- a turn that runs into the wall is **frozen** where it stands — `SIGSTOP` to the whole
+  process group, so every subagent stops with it. Nothing more is spent, nothing is lost,
+  and the run's own timeout does not count while it waits. `GET /jobs/<id>` then carries
+  `paused: true`, `paused_reason: "limits"` and `resumes_at`;
+- once the window resets it **carries on by itself**, `SIGCONT`, from exactly where it
+  stopped;
+- `POST /jobs/<id>/resume` overrules the guard, and it stays overruled for that turn.
+
+Each window is judged against its own figure — **Stop the five-hour window at** and
+**Stop the weekly window at** — because the two are not the same question. The five-hour
+window refills as the day goes on, so spending it to the brim costs an hour of waiting; the
+week is what a fortnight of work has to fit inside, and a lower figure there keeps something
+in reserve. Work stops when either is past its own figure, whichever that is. Each window in
+`GET /usage` carries the `threshold` it is judged against, `thresholds` reports the pair, and
+`worst` is the window with the least room left to its own figure — not the fuller one.
+
+How often it looks depends on how close the wall is: a quarter of an hour away from it, two
+minutes when nearly there. A reading that cannot be had never stops work — the endpoint is
+undocumented, and its silence must not become a way to lose runs. Asked too often it
+answers `429`, which is taken at its word: a quarter of an hour of silence, longer if it
+asks for longer, and *refresh* cannot shorten it. The **Usage** tab in
+Settings shows both windows, when each comes back, and reads them again on request.
+
+Everything above holds for both agents, each against its own account; Antigravity has the
+weekly window only. The rest of this section is about Claude Code.
+
+The reading uses the sign-in from the terminal, and that access token lives about eight
+hours. The CLI renews it while it runs; the add-on keeps it warm all the time — a
+token with less than two hours left is renewed, so a renewal happens every six hours or so
+whether or not anybody is looking, and the sign-in never dies of silence. Whether it is time
+is looked at no more often than `usage_check_seconds`, the same setting that paces
+everything else: one number governs how often this add-on touches anything of Anthropic's. A
+token that ran out anyway is also renewed before a reading, and once more if
+the endpoint refuses one that looked good. Two renewals at once would spend the same refresh
+token twice, so the add-on takes the lock the CLI itself takes to renew
+(`~/.claude/.oauth_refresh.lock`), reads the file again under it, and leaves a token alone
+that somebody renewed while it waited — any number of turns and the add-on share one sign-in
+that way. When the sign-in really has run out, the tab says so and the add-on stops asking
+for half an hour.
+
+`/state` is a small place for a caller's own notes — a key you name, a JSON object you
+own, up to half a megabyte, kept in `/data` and backed up with everything else. The
+add-on never looks inside. It exists because a caller that drives long runs has state
+of its own — who it is talking to, which job it is watching, what it has already sent —
+and wherever it runs may not keep that honestly. An automation platform that hands each
+run a copy of its stored data and writes the copy back when the run ends will undo a note
+made by another run that started later — quietly, and only sometimes. Here a read returns
+what is on disk and a write replaces it, both at once.
+
+A caller keeping notes about several things under one key — a record per conversation,
+say — should change them with `PATCH` rather than `PUT`. `PUT` replaces the whole note, so
+the caller has to read it, change its own part and write all of it back; between its read
+and its write another of its own runs may have written, and that change goes back to what
+it was minutes ago. A `PATCH` body is laid over what is stored, field by field and as deep
+as it goes: what is not mentioned is left alone, a field set to `null` is taken out, and a
+list or a number replaces whatever was there. The reading and the writing happen under one
+lock inside the add-on, so two callers changing two different records at the same instant
+both keep their change. The answer carries the whole note as it now stands, so a caller
+that needs to know what it ended up with does not have to ask again.
+
+While a turn is in flight, `GET /chat` returns the words so far as `partial` on the
+running entry in `pending`, and cuts the transcript back to the last thing the user
+said. The CLI writes its reply into the transcript as the turn runs, so serving
+both would be the same words twice.
+
+### Prompt only
+
+```bash
+curl -s -X POST http://homeassistant.local:7682/jobs \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "Summarise what the installed skills do.", "start": true}'
+```
+
+### With input files
+
+Upload the files before starting, then poll. The job directory is the CLI's
+working directory, so the prompt can use relative paths.
+
+```bash
+ID=$(curl -s -X POST http://homeassistant.local:7682/jobs \
+      -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+      -d '{"prompt": "Read the files in in/ and write the result into result/."}' \
+     | jq -r .id)
+
+curl -s -X PUT --data-binary @form.docx \
+  -H "Authorization: Bearer $TOKEN" \
+  "http://homeassistant.local:7682/jobs/$ID/files/form.docx"
+
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  "http://homeassistant.local:7682/jobs/$ID/start"
+
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "http://homeassistant.local:7682/jobs/$ID" | jq '{status, error, files}'
+```
+
+Every file the run produced is listed in `files`, excluding the uploads and the
+add-on's own bookkeeping.
+
+## Security
+
+**Treat an installed skill and a job input as code you are choosing to run.** A
+job runs as root in this container with commands pre-approved and unrestricted
+outbound network, and `/data` holds the OAuth credentials of both
+accounts (under `/data/home/.claude` and `/data/home/.gemini`) and your `api_token`
+(`/data/options.json`). A malicious skill, or a prompt-injecting document handed in
+as a job input, can read those and send them anywhere. Permission modes and
+allowed tools shape what an agent does by default; they are **not a
+security boundary**.
+
+The terminal is an unauthenticated root shell, reachable only through Home
+Assistant ingress, which is restricted to the Supervisor's address. The API is off
+the network entirely until `api_token` is set, and the token must be at least 16
+characters from `A-Z a-z 0-9 . _ ~ -` — other characters are rejected at startup
+rather than silently mangled.
+
+**Ingress is not admin-only.** Home Assistant deliberately lets non-admin users
+open an add-on's ingress UI, because an add-on can set `panel_admin: false`;
+`panel_admin: true` only hides the sidebar entry. So *any* authenticated Home
+Assistant user — including a dashboard-only or guest account — can reach this
+add-on's terminal and job API. Treat access to this add-on as equivalent to
+handing out administrator rights, and do not run it on an instance where you give
+accounts to people you would not trust with the box.
+
+Backups include `/data`, so the account credentials end up inside them in the
+clear unless the backup itself is password-protected. **Skills are backed up whole**
+— every file you uploaded, so if a skill carries reference material, that material
+is in the backup too. The single exclusion is `home/.local`, the CLIs' own copies,
+which are downloaded again after a restore.
+
+## Things worth knowing
+
+- **Allow 4 GB+ RAM**: a large skill spawns subagents on top of
+  that. Check **Settings → System → Hardware** first.
+- **Several turns at once**, up to `max_parallel`, of either agent. Each is a process of a
+  few hundred megabytes, and this shares a box with Home Assistant.
+- **The job API exists because the run is long.** Driving a model's API directly
+  would mean reimplementing agentic tool use and skill discovery, and paying
+  metered API credits instead of using the CLI's subscription sign-in. 
+- **`agent.log` holds the CLI's stderr** for each job and appears in the `files`
+  listing alongside the outputs, so `GET /jobs/<id>/files/agent.log` fetches it.
+  It is the first place to look when a job fails without a message. The console
+  shows a failed turn's reason inline and deliberately has no file browser: files
+  belong to the API jobs that produce them, and the terminal is a better tool for
+  looking around `/data` than a list in a chat window would be.
+- **Old jobs are pruned.** The newest 50 finished jobs are kept; older ones are
+  deleted with their uploads and outputs when a new job is created.
+- **Turn the add-on's Watchdog option on.** It defaults to off. With it on, Home
+  Assistant restarts the add-on when the container reports itself unhealthy, and what
+  the image checks is nginx, the API behind it and the terminal — every thirty seconds,
+  three failures before it counts. That catches one of the three processes dying while
+  the others keep the container looking alive.
+- **`--bare` is deliberately not used.** Bare mode skips skill discovery and
+  ignores the sign-in, requiring `ANTHROPIC_API_KEY` instead.
+- **Claude Code's first settings** are written once, at first start:
+  `permissions.defaultMode: auto`, `enableArtifact: false`,
+  `workflowSizeGuideline: small` and `autoCompactWindow: 500000`. Later edits are left
+  alone.
+- **Antigravity has no `auto` mode here.** It needs a sandbox built on user namespaces,
+  which a container does not get, so the mode is not offered.
+- **Failures come back readable.** The CLI reports problems in its stdout JSON
+  rather than on stderr, so an unauthenticated run surfaces as
+  `Not logged in · Please run /login` instead of an empty error.
+- **The base image is pinned** in the `Dockerfile`. Since Supervisor 2026.04.0 no
+  `BUILD_FROM` argument is provided, so there is no `build.yaml`.

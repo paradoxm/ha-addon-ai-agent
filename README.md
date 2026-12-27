@@ -1,7 +1,17 @@
 # Home Assistant add-on: AI Agent
 
-Runs the Google Antigravity CLI (`agy`) in Home Assistant: a console, a terminal for
-signing in, and an HTTP API for prompts and jobs. Modelled on
-[ha-addon-claude-code](https://github.com/paradoxm/ha-addon-claude-code).
+Claude Code and Google Antigravity side by side in Home Assistant: one console with a
+choice of agent, a terminal for signing in, and an HTTP API for prompts and jobs.
 
-Status: in development, not installable yet.
+![The console](docs/console.png)
+
+## Install
+
+**Settings → Add-ons → Add-on Store → ⋮ → Repositories**, add
+`https://github.com/paradoxm/ha-addon-ai-agent`, and install *AI Agent*.
+
+What it does and what it needs: [ai-agent/README.md](ai-agent/README.md). Signing in,
+options and the API: [ai-agent/DOCS.md](ai-agent/DOCS.md). Working on it:
+[tools/README.md](tools/README.md).
+
+Unofficial, and not affiliated with Anthropic or Google.

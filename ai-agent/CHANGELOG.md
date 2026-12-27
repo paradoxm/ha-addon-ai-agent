@@ -1,0 +1,23 @@
+# Changelog
+
+## 1.0.0
+
+First version. Grown out of
+[ha-addon-claude-code](https://github.com/paradoxm/ha-addon-claude-code), which it does
+not touch: the two add-ons can be installed side by side.
+
+- **Two agents, Claude Code and Google Antigravity**, both downloaded at first start,
+  working at the same time, each with its own sign-in, conversations, limits and updates.
+- **The console switches between them** from the name at the top of the page, and shows
+  only what the chosen agent has: a five-hour and a weekly limit for Claude Code, a weekly
+  one for Antigravity.
+- **The API takes `agent`**, `claude` or `antigravity`; without it `default_agent` answers.
+- **Both sign-ins are kept alive** while nobody uses them.
+- **Skills are shared** by the two.
+- The image is Debian rather than Alpine: Antigravity's CLI needs glibc.
+
+Coming from the Claude Code add-on: `/health` returns `version` instead of
+`claude_version`, `/settings` no longer has `enforced_env`, a job's log is `agent.log`, and
+the options `model`, `effort` and `permission_mode` are now `claude_model`,
+`claude_effort` and `claude_permission_mode`. Nothing is moved over by itself: sign in
+again and upload your skills.

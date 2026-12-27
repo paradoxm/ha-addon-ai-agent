@@ -1,0 +1,94 @@
+---
+name: AI Agent
+version: "1.0.0"
+slug: ai_agent
+description: >-
+  Claude Code and Google Antigravity side by side, with one console for talking to
+  either, your own skills, and an HTTP API for prompts and jobs.
+url: https://github.com/paradoxm/ha-addon-ai-agent/tree/main/ai-agent
+arch:
+  - aarch64
+  - amd64
+init: false
+ingress: true
+panel_icon: mdi:robot-outline
+panel_title: AI Agent
+# `startup`, `boot` and `ingress_port` are left out: each would only repeat Home
+# Assistant's own default. The Watchdog option acts on the container's health,
+# which the image's HEALTHCHECK reports — see the Dockerfile.
+# Only the CLIs' own copies, hundreds of megabytes that are downloaded again after
+# a restore. Everything else is backed up, skills included and whole.
+#
+# The pattern is two components on purpose: excludes are matched right-anchored
+# against the full host path, so a bare `.local` would also have matched a folder
+# of that name inside a skill and quietly dropped it from the backup. A bare
+# `jobs` had the same problem, and job scratch is tens of megabytes rather than
+# hundreds — not worth the risk of touching skill data, so it is no longer
+# excluded at all.
+backup_exclude:
+  - home/.local
+ports:
+  7682/tcp: null
+ports_description:
+  7682/tcp: HTTP API for other add-ons. Only listens when api_token is set.
+options:
+  default_agent: claude
+  claude_model: default
+  claude_effort: medium
+  claude_permission_mode: manual
+  antigravity_model: default
+  antigravity_effort: medium
+  antigravity_permission_mode: accept-edits
+  timeout_minutes: 90
+  max_parallel: 5
+  synced_plugins: false
+  session_threshold: 90
+  week_threshold: 90
+  guard_limits: true
+  usage_check_seconds: 180
+  auto_update: true
+  update_channel: latest
+schema:
+  # Who answers a request that names no agent.
+  default_agent: list(claude|antigravity)
+  # default is not a model but the absence of one: no --model, so the CLI picks the
+  # model it recommends now. The rest are aliases rather than pinned ids, each
+  # tracking the newest model of its tier. A job may still send a full model name.
+  claude_model: list(default|opus|sonnet|haiku|fable)
+  # What `claude --effort` documents. medium is the CLI's own default.
+  claude_effort: list(low|medium|high|xhigh|max)
+  # bypassPermissions is deliberately not offered: it removes every check, and
+  # this container holds the account credentials.
+  claude_permission_mode: list(manual|plan|acceptEdits|auto|dontAsk)
+  # Free text: which models there are is the account's to say, and `agy models` lists them.
+  antigravity_model: str
+  antigravity_effort: list(low|medium|high|xhigh|max)
+  antigravity_permission_mode: list(default|accept-edits|plan)
+  # No default in `options` on purpose: giving an optional value a default makes
+  # it required again.
+  api_token: password?
+  timeout_minutes: int(5,720)
+  # Turns of different conversations run side by side, up to this many; one conversation
+  # still takes its turns in order. Each turn is a CLI process of a few hundred megabytes.
+  max_parallel: int(1,10)?
+  # Claude Code only. Plugins claude.ai syncs to the account. Off: each one nobody has switched on by hand is
+  # written into settings.json as disabled, before every turn.
+  synced_plugins: bool?
+  # How full each window of the plan's allowance may get before work stops. Two figures
+  # because they are not the same question: the five-hour window refills while the day goes
+  # on, the week is what a fortnight of work has to fit inside. Reported by GET /usage on
+  # each window and summed up in `enough`.
+  # Optional, all of them, and the code has the same defaults: an add-on that has been
+  # running a while keeps the options it was saved with, and a new *required* option that
+  # nobody's file has yet makes the configuration page refuse to save at all — including
+  # the change that would have added it.
+  session_threshold: int(10,100)?
+  week_threshold: int(10,100)?
+  guard_limits: bool?
+  # How often the account's allowance may be read at all. One number honoured by
+  # everything: the answer is cached for this long, the watcher's closest look is never
+  # closer than this, and the console asks no more often than this.
+  usage_check_seconds: int(30,3600)?
+  auto_update: bool
+  # Claude Code only: Antigravity has a single channel.
+  update_channel: list(latest|stable)

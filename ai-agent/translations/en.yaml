@@ -1,0 +1,114 @@
+---
+configuration:
+  default_agent:
+    name: Default agent
+    description: >-
+      Who answers an API request that names no agent, and whose console opens first.
+      Both agents are always installed and work at the same time.
+  claude_model:
+    name: "Claude Code: model"
+    description: >-
+      Used by any job that does not name one. default leaves the choice to Claude Code.
+      The rest name a tier and track its newest model: opus is the most capable, sonnet
+      is cheaper and faster, haiku is the cheapest and fastest, fable is the most
+      expensive. A request may send a full model name instead.
+  claude_effort:
+    name: "Claude Code: reasoning effort"
+    description: >-
+      How hard it thinks before answering, from low to max. Higher levels cost more
+      tokens and take longer. A message or an API request can override it.
+  claude_permission_mode:
+    name: "Claude Code: permission mode"
+    description: >-
+      manual approves nothing by itself, but the add-on already allows Bash, Read, Write,
+      Edit, Glob and Grep, so ordinary work runs, while anything outside that list — a
+      web request, an MCP tool — is refused instead of asked about. acceptEdits also
+      approves filesystem commands. auto routes everything through a safety classifier;
+      it needs a plan and model that permit it. plan only reads and proposes. dontAsk
+      denies everything that is not allowed in advance.
+  antigravity_model:
+    name: "Antigravity: model"
+    description: >-
+      default leaves the choice to Antigravity. Otherwise a model name as printed by
+      agy models in the terminal; the console offers the same list.
+  antigravity_effort:
+    name: "Antigravity: reasoning effort"
+    description: >-
+      How hard it thinks before answering. A message or an API request can override it.
+  antigravity_permission_mode:
+    name: "Antigravity: permission mode"
+    description: >-
+      accept-edits writes files and runs commands inside the add-on without asking.
+      default refuses what would need a question, because nobody is there to answer it.
+      plan only reads and proposes.
+  api_token:
+    name: API token
+    description: >-
+      A value you invent — nothing issues it. Leave it empty and the API listens
+      on localhost only, reachable through this add-on's web UI but not from other
+      add-ons. Set it, and map port 7682, to let another add-on send prompts.
+      At least 16 characters of A-Z a-z 0-9 . _ ~ - ; generate one with
+      python3 -c "import secrets; print(secrets.token_urlsafe(48))".
+  session_threshold:
+    name: Stop the five-hour window at
+    description: >-
+      Claude Code only: Antigravity has no such window. Per cent of the plan's five-hour
+      allowance. This window refills as the day goes on,
+      so spending it to the brim costs an hour of waiting rather than a week of it — most
+      people leave this one high.
+  week_threshold:
+    name: Stop the weekly window at
+    description: >-
+      Per cent of the plan's weekly allowance, judged on its own. This is what a whole
+      week of work has to fit inside, so a lower figure here keeps something in reserve
+      for the days that are left. Work stops when either window is past its own figure,
+      and GET /usage reports both alongside `enough`.
+  guard_limits:
+    name: Act on the limit
+    description: >-
+      Refuse to start a turn when the allowance is already past the figure above, and
+      freeze a turn that runs into it — the CLI and every subagent stop where they stand,
+      spending nothing, and carry on by themselves once the window resets. Off means the
+      add-on only reports the figure and whoever drives it decides. A reading that cannot
+      be had never stops work. Left unset it is on.
+  usage_check_seconds:
+    name: Read the allowance every
+    description: >-
+      Seconds. Every reading is a request to the provider, so one number governs all of them:
+      the answer is cached for this long, the watcher looks no more often than this even
+      when it is close to the figure above, and the console asks no more often either. A
+      page nobody is looking at does not ask at all. Raise it to be gentler, lower it to
+      react sooner.
+  timeout_minutes:
+    name: Job timeout
+    description: >-
+      A run that exceeds this is killed, along with any subagents it started, and
+      the job is marked failed. Long skills genuinely take tens of minutes.
+  max_parallel:
+    name: Turns at once
+    description: >-
+      How many turns may run at the same time. Turns of different conversations run
+      side by side — a voice assistant answering in one room while a long job works in
+      the console — and the turns of one conversation still run one after another.
+      Each is a CLI process of a few hundred megabytes; 1 brings back the old one-at-a-
+      time queue.
+  synced_plugins:
+    name: "Claude Code: plugins synced from claude.ai"
+    description: >-
+      Plugins your claude.ai account or organisation provides — design tools,
+      engineering workflows — arrive switched on, and every one adds its skills to
+      every turn. Off keeps them off: each synced plugin is disabled in the CLI's
+      settings unless you switched it on yourself with claude plugin enable. On leaves
+      them as claude.ai sends them.
+  auto_update:
+    name: Update the agents automatically
+    description: >-
+      Check for newer versions of both at start and once a day, and install them. An
+      update is kept across restarts, and waits while that agent is working.
+  update_channel:
+    name: "Claude Code: update channel"
+    description: >-
+      latest takes every release as it ships; stable runs about a week behind and
+      skips releases with major regressions.
+network:
+  7682/tcp: HTTP API for other add-ons. Only listens when an API token is set.

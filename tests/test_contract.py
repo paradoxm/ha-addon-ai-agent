@@ -140,6 +140,48 @@ def test_a_full_week_looks_the_same_whoever_is_working(
         addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
 
 
+def test_a_week_that_is_days_away_holds_nothing_and_queues_nothing(
+    addon, client, name, monkeypatch, stub_behaviour
+):
+    stub_behaviour("STUB_SLEEP", "30")
+    job = client.send_json("POST", "/jobs", {"agent": name, "prompt": "x", "start": True}).json
+    wait_until(lambda: client.get(f"/jobs/{job['id']}").json["status"] == "running")
+    before = len(client.get("/jobs").json["jobs"])
+    far = (addon.datetime.now(addon.UTC) + addon.timedelta(days=5)).isoformat()
+    monkeypatch.setattr(
+        importlib.import_module(f"agent_{name}"),
+        "read_windows",
+        lambda: {"session": None, "week": {"percent": 99.5, "resets_at": far}},
+    )
+    addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
+    try:
+        addon.hold_for_limits(job["id"])
+        refused = client.send_json("POST", "/jobs", {"agent": name, "prompt": "y", "start": True})
+
+        assert client.get(f"/jobs/{job['id']}").json["paused"] is False
+        assert refused.status == 429
+        assert len(client.get("/jobs").json["jobs"]) == before
+    finally:
+        client.send_json("POST", f"/jobs/{job['id']}/cancel")
+        addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
+
+
+def test_limits_are_read_as_soon_as_somebody_signs_in(addon, client, name, monkeypatch):
+    windows = {"reason": "not signed in"}
+    monkeypatch.setattr(
+        importlib.import_module(f"agent_{name}"), "read_windows", lambda: dict(windows)
+    )
+    addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
+    addon.USAGE_BACKOFF[name] = 0.0
+    assert client.get(f"/usage?agent={name}").json["reason"] == "not signed in"
+
+    windows.clear()
+    windows["week"] = {"percent": 10.0, "resets_at": None}
+
+    assert client.get(f"/usage?agent={name}").json["week"]["percent"] == 10.0
+    addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
+
+
 def test_a_job_left_unstarted_for_a_day_is_dropped(addon, client, name):
     old = client.send_json("POST", "/jobs", {"agent": name, "prompt": "old"}).json["id"]
     new = client.send_json("POST", "/jobs", {"agent": name, "prompt": "new"}).json["id"]

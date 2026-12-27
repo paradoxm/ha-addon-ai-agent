@@ -125,6 +125,8 @@ OPTIONS = read_json(OPTIONS_PATH, {}) or {}
 # How often the allowance may be read, by anybody. Every reading is a request to Anthropic;
 # this is the one place that decides how many of those there are.
 USAGE_TTL_SEC = int(OPTIONS.get("usage_check_seconds") or 180)
+# The one reason for having no reading that is not kept: it ends the moment somebody signs in.
+NOT_SIGNED_IN = "not signed in"
 SESSION_ID = re.compile(r"[0-9a-fA-F-]{8,64}")
 NOTICES_KEPT = 20
 MAX_NOTICE_CHARS = 2000

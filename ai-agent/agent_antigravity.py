@@ -27,6 +27,7 @@ from common import (
     MAX_NOTICE_CHARS,
     MAX_RESULT_CHARS,
     NO_MODEL,
+    NOT_SIGNED_IN,
     NOTICES_KEPT,
     OPTIONS,
     SESSION_ID,
@@ -572,7 +573,7 @@ def keep_the_sign_in_warm() -> None:
 def read_windows() -> dict:
     """The plan's windows, or why they cannot be read. api.py judges and caches them."""
     if not signed_in():
-        return {"reason": "not signed in"}
+        return {"reason": NOT_SIGNED_IN}
     ok, text = ACCOUNT.run([BINARY, "usage", "--json"], timeout=60)
     if not ok:
         return {"reason": text[-200:] or "agy usage failed"}

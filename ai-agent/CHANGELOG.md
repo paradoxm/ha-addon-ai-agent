@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Fixed: the limits went on saying "not signed in" for up to three minutes after signing in.
+
 ## 1.2.0
 
 - **Changed: Antigravity runs commands only if you allow it**, with the new option

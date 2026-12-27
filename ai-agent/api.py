@@ -56,6 +56,7 @@ from common import (
     JOBS_DIR,
     MAX_ERROR_CHARS,
     MAX_RESULT_CHARS,
+    NOT_SIGNED_IN,
     OPTIONS,
     OPTIONS_PATH,
     RECORDS_DIR,
@@ -1405,7 +1406,8 @@ def read_usage(agent: str, force: bool = False) -> dict:
         if found.get("wait"):
             USAGE_BACKOFF[agent] = time.monotonic() + found["wait"]
             answer["retry_at"] = (datetime.now(UTC) + timedelta(seconds=found["wait"])).isoformat()
-        cache.update(checked_at=time.monotonic(), value=answer)
+        if answer["reason"] != NOT_SIGNED_IN:
+            cache.update(checked_at=time.monotonic(), value=answer)
         return answer
 
     # The one that will stop a run first — which is the one with the least room left to its

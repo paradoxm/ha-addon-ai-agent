@@ -4,6 +4,7 @@ import io
 import urllib.error
 from urllib.parse import quote
 
+import common
 import pytest
 from conftest import wait_until
 
@@ -19,7 +20,7 @@ def wait_for_the_update_to_finish(client):
 def a_freshly_installed_cli(addon):
     """Every test starts from the packaged version, with nothing cached.
 
-    The version is cached for a minute, which would hide an install, and the
+    The version is cached for a while, which would hide an install, and the
     stand-in remembers what was installed into it — both have to go, or one test's
     update is the next one's starting point.
     """
@@ -43,7 +44,7 @@ def test_the_version_and_the_binary_that_is_actually_on_the_path_are_reported(cl
     assert answer.json["channel"] == "latest"
 
 
-def test_the_installed_version_is_probed_once_a_minute_not_once_a_poll(addon, client):
+def test_the_installed_version_is_probed_now_and_then_not_once_a_poll(addon, client):
     first = addon.agent_claude.installed_version(force=True)
     checked_at = addon.agent_claude.INSTALLED_CACHE["checked_at"]
 
@@ -53,8 +54,9 @@ def test_the_installed_version_is_probed_once_a_minute_not_once_a_poll(addon, cl
     assert addon.agent_claude.INSTALLED_CACHE["checked_at"] == checked_at
 
 
-def test_a_freshly_booted_machine_still_probes_on_the_first_call(addon):
-    addon.agent_claude.INSTALLED_CACHE.update(version=None, checked_at=0.0)
+def test_a_freshly_booted_machine_still_probes_on_the_first_call(addon, monkeypatch):
+    # The clock counts from boot; the cache is as the module starts it.
+    monkeypatch.setattr(common.time, "monotonic", lambda: 5.0)
 
     assert addon.agent_claude.installed_version() == "9.9.9"
 

@@ -43,7 +43,7 @@ RUN for agent in claude:2001 antigravity:2002; do \
 
 COPY nginx.conf /etc/nginx/nginx.conf.template
 COPY www /www
-COPY api.py common.py agents.py agent_claude.py agent_antigravity.py run.sh shell.sh /
+COPY api.py common.py agents.py agent_claude.py agent_antigravity.py ready.py run.sh shell.sh /
 # Claude Code reads these before anything a user or a project says.
 COPY claude-code /etc/claude-code
 RUN chmod a+x /run.sh /shell.sh

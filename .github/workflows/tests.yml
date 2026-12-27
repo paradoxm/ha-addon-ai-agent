@@ -30,7 +30,7 @@ jobs:
       # The whole of the server, or the run fails: a line nothing exercises is a line
       # nobody has ever seen work.
       - name: tests
-        run: python -m pytest tests -q --cov=api --cov=common --cov=agents --cov=agent_claude --cov=agent_antigravity --cov-report=term-missing --cov-fail-under=100
+        run: python -m pytest tests -q --cov=api --cov=common --cov=agents --cov=ready --cov=agent_claude --cov=agent_antigravity --cov-report=term-missing --cov-fail-under=100
 
   interface:
     name: interface

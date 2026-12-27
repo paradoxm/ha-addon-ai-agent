@@ -209,17 +209,18 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `default_agent` | `claude` | Who answers a request that names no agent: `claude` or `antigravity`. |
+| `default_agent` | `antigravity` | Who answers a request that names no agent: `antigravity` or `claude`. If that one is not signed in the request is refused; the other never steps in. |
 | `claude_model` | `default` | Default for jobs that do not name one. See below. |
 | `claude_effort` | `medium` | How long it thinks before answering: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `claude_permission_mode` | `manual` | What it may do unasked: `manual`, `plan`, `acceptEdits`, `auto`, `dontAsk`. `bypassPermissions` is deliberately not offered. |
-| `antigravity_model` | `default` | A name from `agy models`, or `default` for its own choice. |
-| `antigravity_effort` | `medium` | The same five levels. |
+| `antigravity_model` | `gemini-helium` | A name from `agy models`, or `default` for its own choice. |
+| `antigravity_effort` | `low` | The same five levels, of which each model has its own few; one the model lacks is left out. |
 | `antigravity_permission_mode` | `accept-edits` | `accept-edits`, `default` or `plan`. See below. |
 | `api_token` | empty | Required before the API accepts traffic from the network. See below. |
 | `timeout_minutes` | `90` | A run past this is killed and the job marked failed. |
 | `synced_plugins` | `false` | Claude Code only. Plugins claude.ai syncs to the account stay disabled unless switched on by hand with `claude plugin enable <name>@synced`. `true` leaves them as they come. |
 | `max_parallel` | `5` | How many turns run at once. Different conversations run side by side; one conversation's turns still run in order. `1` is the old one-at-a-time queue. |
+| `ready_processes` | `3` | Antigravity processes started before anybody asks, `0` to `6`. See [Quick answers](#quick-answers). |
 | `auto_update` | `true` | Install a newer CLI by itself. See below. |
 | `session_threshold` | `90` | Per cent of the five-hour window at which work stops. Claude Code only. |
 | `week_threshold` | `90` | Per cent of the weekly window at which work stops. |
@@ -337,7 +338,9 @@ conversation is refused with `409`. A job reports its `agent` back.
 
 A caller need not know which agent it gets: requests, statuses, results and errors have the
 same shape for both. Where they really differ — models, efforts, modes, windows of the plan —
-`GET /health` lists what the agent has, and anything else is refused with `400`.
+`GET /health` lists what the agent has, and anything else — `haiku` sent to Antigravity, say —
+is refused at once with `400` and the agent's name. An Antigravity nobody has signed in to
+answers `503` and says so.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -531,6 +534,25 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 Every file the run produced is listed in `files`, excluding the uploads and the
 add-on's own bookkeeping.
+
+## Quick answers
+
+Antigravity's CLI takes several seconds to load, which for a short question is most of the
+wait. So the add-on starts it before anybody asks, for requests with `chat: true` (they share
+one working folder; any other job gets a folder of its own, and a process started then):
+
+- one process for each way of asking that has come more than once — the same model, effort,
+  mode, `lean`, `tools` and `system_prompt`;
+- one with each agent's latest conversation loaded, for five minutes after its last turn.
+
+`ready_processes` is how many in all. A process here has been given no prompt. It serves one
+turn and ends with it, so nothing one caller said can reach another. It is replaced after half
+an hour, and whenever settings, memory, MCP servers or skills are changed through the add-on.
+A job says whether it had one in `started_ahead`.
+
+**Keep the `system_prompt` constant** to benefit: one with the time of day in it is a new way of
+asking every time. Put what changes into `prompt`. Each waiting process takes a few hundred
+megabytes of memory; on a small machine set `ready_processes` to `1`, or to `0` to have none.
 
 ## Security
 

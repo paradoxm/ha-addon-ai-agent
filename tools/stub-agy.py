@@ -51,10 +51,16 @@ def run(argv: list) -> int:
         emit("result", "", {"status": "ERROR", "response": "", "error": error})
         return 1
 
+    # Before the first prompt, as the real one: the conversation, and the line that names it.
+    (BRAIN / session).mkdir(parents=True, exist_ok=True)
+    emit("init", session, {"cwd": os.getcwd(), "tools": [], "agent": value_of(argv, "--agent")})
     if "-p=/compact" in argv:
         prompt = "/compact"
     else:
-        prompt = json.loads(sys.stdin.readline())["message"]["content"]
+        line = sys.stdin.readline()
+        if not line:
+            return 0
+        prompt = json.loads(line)["message"]["content"]
 
     log = BRAIN / session / ".system_generated" / "logs" / "transcript.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -64,7 +70,6 @@ def run(argv: list) -> int:
         with log.open("a") as handle:
             handle.write(json.dumps({**record, "content": content}) + "\n")
 
-    emit("init", session, {"cwd": os.getcwd(), "tools": [], "agent": value_of(argv, "--agent")})
     step(session, 0, "DONE", "user_input")
     write(
         "USER_EXPLICIT",
@@ -121,6 +126,7 @@ def main(argv: list) -> int:
         print("Fetching available models...", file=sys.stderr)
         print("gemini-stub-high\tGemini Stub (High)\ngemini-stub-low\tGemini Stub (Low)")
         print("gemini-single\tGemini Single")
+        print("gemini-helium-high\tGemini Helium (High)\ngemini-helium-low\tGemini Helium (Low)")
         return 0
     if argv == ["usage", "--json"]:
         return usage()

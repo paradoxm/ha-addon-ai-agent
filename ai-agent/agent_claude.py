@@ -1143,7 +1143,7 @@ def models() -> list[str]:
     return list(MODEL_ALIASES)
 
 
-def signed_in() -> bool:
+def signed_in(force: bool = False) -> bool:
     return CREDENTIALS_PATH.is_file()
 
 
@@ -1219,7 +1219,25 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
 
 
 def check_job(job: dict) -> None:
-    """Nothing to refuse early: an unknown tool name does Claude Code no harm."""
+    """Refuse a model of somebody else's; an unknown tool name does Claude Code no harm."""
+    model = job.get("model") or NO_MODEL
+    if model not in MODEL_ALIASES and not model.startswith("claude-"):
+        raise ApiError(
+            400,
+            f"{NAME} has no model {model!r}; it has {', '.join(MODEL_ALIASES)} and full names"
+            " that begin with claude-",
+        )
+
+
+def can_wait(job: dict) -> bool:
+    """It reads its prompt to the end of stdin and loads fast enough not to need it."""
+    return False
+
+
+def session_stamp(session: str) -> int | None:
+    directory = sessions_dir()
+    path = directory / f"{safe_name(session)}.jsonl" if directory else None
+    return path.stat().st_mtime_ns if path and path.is_file() else None
 
 
 def after_turn(job: dict, workdir: Path) -> None:

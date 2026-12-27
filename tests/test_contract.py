@@ -78,7 +78,18 @@ def test_a_conversation_is_named_continued_and_deleted(client, name):
     wait_until(lambda: not client.get("/chat").json["pending"])
     assert client.request("DELETE", f"/chat/sessions/{session}").status == 200
     assert not agents.AGENTS[name].has_session(session)
-    client.send_json("POST", "/chat/agent", {"agent": next(iter(agents.AGENTS))})
+    client.send_json("POST", "/chat/agent", {"agent": "claude"})
+
+
+def test_a_conversation_carried_on_is_noticed(client, name):
+    cli = agents.AGENTS[name]
+    first = run(client, name, chat=True, source="tv")
+    before = cli.session_stamp(first["session_id"])
+
+    run(client, name, chat=True, source="tv", resume=first["session_id"])
+
+    assert before is not None and cli.session_stamp(first["session_id"]) != before
+    assert cli.session_stamp("00000000-0000-0000-0000-000000000000") is None
 
 
 def test_a_lean_turn_with_its_own_prompt_and_a_tool(client, name):

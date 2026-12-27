@@ -48,7 +48,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from agents import AGENTS
+import ready
+from agents import AGENTS, Agent
 from common import (
     DATA,
     INTERNAL_TOKEN,
@@ -77,6 +78,7 @@ from common import (
 )
 
 PORT = 7682
+READ_AT_START = ("settings", "files", "mcp", "skills")
 # Polled before each run by anything driving the API, and it changes slowly.
 
 
@@ -697,7 +699,8 @@ def create_job(payload: dict) -> dict:
         or not all(isinstance(tool, str) and TOOL_NAME.fullmatch(tool) for tool in tools)
     ):
         raise ApiError(400, "tools must be a list of tool names")
-    agent.check_job({"tools": tools})
+    # Only an effort that was asked for: the one in the options may not suit every model.
+    agent.check_job({"tools": tools, "model": model, "effort": payload.get("effort")})
 
     prune_jobs()
 
@@ -780,6 +783,28 @@ def start_job(job_id: str) -> dict:
     return job
 
 
+def start_turn(
+    agent: Agent, workdir: Path, bookkeeping: Path, argv: list, waiting: ready.Waiting | None
+) -> subprocess.Popen:
+    if waiting is not None:
+        ready.hand_over(waiting, bookkeeping)
+        return waiting.process
+    # Only opened as the agent, not started so: what follows is for the server to do.
+    with agent.ACCOUNT.acting():
+        stderr = open(bookkeeping / "agent.log", "wb")  # noqa: SIM115 - closed just below
+        stream = open(bookkeeping / "stream.jsonl", "wb")  # noqa: SIM115
+    with stderr, stream, agent.SPAWN_LOCK:
+        return subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            argv,
+            cwd=workdir,
+            stdin=subprocess.PIPE,
+            stdout=stream,
+            stderr=stderr,
+            start_new_session=True,
+            **agent.ACCOUNT.spawn(),
+        )
+
+
 def run_turn(
     workdir: Path,
     bookkeeping: Path,
@@ -788,6 +813,7 @@ def run_turn(
     stream_session: Callable[[Path], str | None],
     on_session: Callable[[str], None] | None = None,
     turn: Turn | None = None,
+    waiting: ready.Waiting | None = None,
 ) -> int:
     """Run the CLI, streaming its output to a file as it arrives.
 
@@ -808,56 +834,40 @@ def run_turn(
     start_new_session makes the child a process-group leader, so a timeout or a
     cancellation can take its subagents with it. subprocess.run only SIGKILLs the
     direct child, which left subagents running for the rest of the container's life.
+
+    `waiting` is a process started ahead with this very command line, used in place of a new one.
     """
     turn = turn or Turn()
     agent = AGENTS[turn.agent]
-    # Only opened as the agent, not started so: what follows is for the server to do.
-    with agent.ACCOUNT.acting():
-        stderr = open(bookkeeping / "agent.log", "wb")  # noqa: SIM115 - closed just below
-        stream = open(bookkeeping / "stream.jsonl", "wb")  # noqa: SIM115
-    with (
-        stderr,
-        stream,
-    ):
-        with agent.SPAWN_LOCK:
-            process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-                argv,
-                cwd=workdir,
-                stdin=subprocess.PIPE,
-                stdout=stream,
-                stderr=stderr,
-                start_new_session=True,
-                **agent.ACCOUNT.spawn(),
-            )
-            turn.proc = process
-        stdin = process.stdin
-        if stdin is not None:
-            stdin.write(prompt.encode())
-            stdin.close()
-        try:
-            # Waited for a second at a time rather than in one call, so that a frozen
-            # run does not burn its own timeout while it is frozen.
-            deadline = time.monotonic() + TIMEOUT_SEC
-            while True:
-                try:
-                    return process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    pass
-                # Asked for every second until it can be answered, which is the first
-                # line the CLI writes; after that there is nothing left to look for.
-                if on_session is not None:
-                    session = stream_session(bookkeeping)
-                    if session:
-                        on_session(session)
-                        on_session = None
-                if turn.paused_at is not None:
-                    deadline += 1
-                if time.monotonic() >= deadline:
-                    kill_tree(process, signal.SIGKILL)
-                    raise subprocess.TimeoutExpired(argv, TIMEOUT_SEC)
-        finally:
-            turn.proc = None
-            turn.paused_at = None
+    process = start_turn(agent, workdir, bookkeeping, argv, waiting)
+    turn.proc = process
+    if process.stdin is not None:
+        process.stdin.write(prompt.encode())
+        process.stdin.close()
+    try:
+        # Waited for a second at a time rather than in one call, so that a frozen
+        # run does not burn its own timeout while it is frozen.
+        deadline = time.monotonic() + TIMEOUT_SEC
+        while True:
+            try:
+                return process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            # Asked for every second until it can be answered, which is the first
+            # line the CLI writes; after that there is nothing left to look for.
+            if on_session is not None:
+                session = stream_session(bookkeeping)
+                if session:
+                    on_session(session)
+                    on_session = None
+            if turn.paused_at is not None:
+                deadline += 1
+            if time.monotonic() >= deadline:
+                kill_tree(process, signal.SIGKILL)
+                raise subprocess.TimeoutExpired(argv, TIMEOUT_SEC)
+    finally:
+        turn.proc = None
+        turn.paused_at = None
 
 
 def kill_tree(process: subprocess.Popen, sig: int) -> None:
@@ -923,8 +933,17 @@ def run_job(job_id: str) -> None:
         if not (agent.installed_version() or agent.installed_version(force=True)):
             raise ApiError(503, f"{agent.NAME} is not installed yet; see its update in the console")
         argv, stdin = agent.turn(job, workdir, resume)
+        waiting = ready.take(name, argv, resume)
+        job["started_ahead"] = waiting is not None
         returncode = run_turn(
-            workdir, bookkeeping, argv, stdin, agent.stream_session, publish, turn_of(job_id)
+            workdir,
+            bookkeeping,
+            argv,
+            stdin,
+            agent.stream_session,
+            publish,
+            turn_of(job_id),
+            waiting,
         )
         job["exit_code"] = returncode
 
@@ -1006,6 +1025,7 @@ def run_job(job_id: str) -> None:
     # ran, and whichever of the two writes second must not undo the other's decision.
     with JOB_LOCK:
         write_job(job)
+    ready.note(job, job.get("session_id") if job["status"] == "done" else None)
     print(f"[api] job {job_id} {job['status']}", flush=True)
 
 
@@ -1437,6 +1457,7 @@ def _run_update(agent: str, target: str, state: dict) -> None:
             state["error"] = state["output"] or f"the installer exited {completed.returncode}"
         else:
             state["status"] = "done"
+            ready.clear(agent)
             state["installed"] = cli.installed_version(force=True)
             state["changed"] = state["installed"] != state["previous"]
             cli.refresh_available()
@@ -1848,6 +1869,8 @@ class Handler(BaseHTTPRequestHandler):
         asked = (query.get("agent") or [None])[0]
         name = agent_named(asked or DEFAULT_AGENT)
         agent = AGENTS[name]
+        # A skill is for both unless one is named.
+        everyone = [name] if asked else list(AGENTS)
 
         if parts == ["health"] and method == "GET":
             return self._send(200, self._health(name))
@@ -2092,8 +2115,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "'enabled' must be true or false")
             return self._send(200, agent.set_mcp_enabled(parts[1], payload["enabled"]))
 
-        # A skill is for both unless one is named.
-        everyone = [name] if asked else list(AGENTS)
         if parts == ["skills"]:
             if method == "GET":
                 return self._send(200, {"skills": list_skills(name)})
@@ -2247,6 +2268,10 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str):
         try:
             self._handle(method)
+            # What a CLI reads as it starts has changed, so none that has started is current.
+            if method != "GET" and self.path.lstrip("/").startswith(READ_AT_START):
+                for name in AGENTS:
+                    ready.clear(name)
         except ApiError as exc:
             self._send(exc.status, {"error": exc.message})
         except Exception as exc:  # noqa: BLE001 - never drop the connection silently
@@ -2295,6 +2320,9 @@ def main() -> None:
     for name in AGENTS:
         threading.Thread(target=auto_update_loop, args=(name,), daemon=True).start()
     threading.Thread(target=limit_watch, daemon=True).start()
+    if ready.LIMIT:
+        may_start = lambda name: not CLI_LOCKS[name].locked()  # noqa: E731
+        threading.Thread(target=ready.loop, args=(may_start,), daemon=True).start()
 
     # Without a token there is nothing to authenticate with, so the API is kept
     # off the network and only nginx (the ingress web UI) can reach it.

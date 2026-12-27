@@ -3,10 +3,12 @@
 import hashlib
 import io
 import json
+import re
 import tarfile
 import time
 
 import pytest
+from conftest import REPO_ROOT
 
 AGY = "?agent=antigravity"
 
@@ -193,19 +195,77 @@ def test_a_refused_command_is_a_failure_although_agy_calls_it_a_success(client, 
     assert [n["text"] for n in client.get("/chat").json["notices"]] == ["Step was canceled"]
 
 
-@pytest.mark.parametrize(
-    ("switch", "error"),
-    [
-        ("STUB_AGY_FAIL", "the model is overloaded"),
-        ("STUB_AGY_SIGNED_OUT", "authentication failed or timed out"),
-    ],
-)
-def test_a_failed_turn_says_why(client, stub_behaviour, switch, error):
-    stub_behaviour(switch, "1")
+def test_a_failed_turn_says_why(client, stub_behaviour):
+    stub_behaviour("STUB_AGY_FAIL", "1")
 
     job = ask(client)
 
-    assert (job["status"], job["error"]) == ("failed", error)
+    assert (job["status"], job["error"]) == ("failed", "the model is overloaded")
+
+
+def test_nobody_signed_in_is_said_at_once_and_claude_does_not_step_in(
+    addon, client, monkeypatch, stub_behaviour
+):
+    monkeypatch.setattr(addon, "DEFAULT_AGENT", "antigravity")
+    stub_behaviour("STUB_AGY_SIGNED_OUT", "1")
+    before = len(client.get("/jobs").json["jobs"])
+
+    answer = client.send_json("POST", "/jobs", {"prompt": "hi", "start": True, "source": "tv"})
+
+    assert answer.status == 503
+    assert "Antigravity is not signed in" in answer.json["error"]
+    assert "agy login --no-browser" in answer.json["error"]
+    assert len(client.get("/jobs").json["jobs"]) == before
+
+
+def test_the_shipped_defaults_are_helium_at_low(addon, client, monkeypatch, tmp_path):
+    shipped = (REPO_ROOT / "ai-agent" / "config.yaml").read_text().split("\noptions:\n")[1]
+    options = dict(re.findall(r"^  (\w+): (\S+)$", shipped.split("\nschema:")[0], re.MULTILINE))
+    assert options["default_agent"] == next(iter(addon.AGENTS)) == "antigravity"
+    assert options["antigravity_model"] == addon.agent_antigravity.DEFAULT_MODEL
+    assert options["antigravity_effort"] == addon.agent_antigravity.DEFAULT_EFFORT
+
+    monkeypatch.setattr(addon, "DEFAULT_AGENT", options["default_agent"])
+    seen = []
+    real = addon.agent_antigravity.turn
+    monkeypatch.setattr(
+        addon.agent_antigravity, "turn", lambda *given: seen.append(real(*given)) or real(*given)
+    )
+    job = client.send_json("POST", "/jobs", {"prompt": "hi", "start": True, "source": "tv"}).json
+    assert finished(client, job["id"])["status"] == "done"
+
+    argv = seen[0][0]
+    assert job["agent"] == "antigravity"
+    assert argv[argv.index("--model") + 1] == "gemini-helium"
+    assert argv[argv.index("--effort") + 1] == "low"
+
+
+@pytest.mark.parametrize(
+    ("agent", "asked", "message"),
+    [
+        ("antigravity", {"model": "haiku"}, "Antigravity has no model 'haiku'"),
+        ("antigravity", {"model": "gemini-helium-xhigh"}, "Antigravity has no model"),
+        ("antigravity", {"effort": "xhigh"}, "gemini-helium has no effort 'xhigh'"),
+        ("antigravity", {"model": "gemini-helium-low", "effort": "high"}, "has no effort 'high'"),
+        ("claude", {"model": "gemini-helium"}, "Claude Code has no model 'gemini-helium'"),
+    ],
+)
+def test_what_an_agent_does_not_have_is_refused_at_once(client, agent, asked, message):
+    answer = client.send_json("POST", "/jobs", {"prompt": "x", "agent": agent, **asked})
+
+    assert answer.status == 400
+    assert message in answer.json["error"]
+
+
+@pytest.mark.parametrize("model", ["default", "gemini-stub", "gemini-stub-low", "gemini-single"])
+def test_what_it_has_is_taken(client, model):
+    assert ask(client, model=model)["status"] == "done"
+
+
+def test_a_list_of_models_that_cannot_be_read_refuses_nothing(addon, client, monkeypatch):
+    monkeypatch.setattr(addon.agent_antigravity, "refresh_models", lambda: False)
+
+    assert ask(client, model="gemini-new")["status"] == "done"
 
 
 def test_an_agent_that_is_not_installed_says_so(client, stub_behaviour):
@@ -232,7 +292,12 @@ def test_the_command_line_of_an_ordinary_turn(addon, tmp_path):
 def test_effort_is_left_out_where_the_model_settles_it(addon, tmp_path):
     addon.agent_antigravity.refresh_models()
 
-    assert addon.agent_antigravity.models() == ["default", "gemini-stub", "gemini-single"]
+    assert addon.agent_antigravity.models() == [
+        "default",
+        "gemini-stub",
+        "gemini-single",
+        "gemini-helium",
+    ]
     assert "--effort" in turn(addon, tmp_path, model="gemini-stub", effort="low")[0]
     assert "--effort" not in turn(addon, tmp_path, model="gemini-stub-low", effort="high")[0]
     assert "--effort" not in turn(addon, tmp_path, model="gemini-single", effort="high")[0]
@@ -263,9 +328,10 @@ def test_a_lean_turn_is_a_custom_agent_with_the_tools_it_named(addon, tmp_path):
     argv, _ = turn(
         addon, tmp_path, lean=True, tools=["WebSearch", "WebFetch"], system_prompt="Be brief."
     )
-    written = (tmp_path / ".agents" / "agents" / "turn-j1.md").read_text()
+    path = next(tmp_path.glob(".agents/agents/turn-*.md"))
+    written = path.read_text()
 
-    assert argv[argv.index("--agent") + 1] == "turn-j1"
+    assert argv[argv.index("--agent") + 1] == path.stem
     assert "--disable-slash-commands" in argv
     assert "excludeDefaultComponents: true" in written and written.endswith("\nBe brief.\n")
     assert "  - search_web\n  - read_url_content\n" in written
@@ -276,7 +342,7 @@ def test_a_lean_turn_is_a_custom_agent_with_the_tools_it_named(addon, tmp_path):
 def test_a_prompt_alone_keeps_the_tools(addon, tmp_path):
     turn(addon, tmp_path, system_prompt="Be brief.")
 
-    written = (tmp_path / ".agents" / "agents" / "turn-j1.md").read_text()
+    written = next(tmp_path.glob(".agents/agents/turn-*.md")).read_text()
     assert "excludeDefaultComponents" not in written and "tools:" not in written
 
 
@@ -402,7 +468,7 @@ def test_health_describes_the_agent_that_was_asked_about(client):
 
     assert (health["agent"], health["agent_name"]) == ("antigravity", "Antigravity")
     assert health["version"] == "1.6.4" and health["logged_in"] is True
-    assert [agent["id"] for agent in health["agents"]] == ["claude", "antigravity"]
+    assert [agent["id"] for agent in health["agents"]] == ["antigravity", "claude"]
     assert "accept-edits" in health["permission_modes"]
 
 

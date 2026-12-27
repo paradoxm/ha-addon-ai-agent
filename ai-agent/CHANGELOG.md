@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- **Antigravity answers by default**, with `gemini-helium` at `low` effort. To have Claude Code
+  answer requests that name no agent, set `default_agent`.
+- **Antigravity is started before it is asked**, so a short answer does not wait for its CLI
+  to load. `ready_processes` says how many to keep.
+- **A model or effort the agent does not have is refused at once**, and so is a request to an
+  Antigravity nobody has signed in to.
+
 ## 1.0.0
 
 First version. Grown out of

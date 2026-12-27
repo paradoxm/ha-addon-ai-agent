@@ -39,6 +39,7 @@ from common import (
     safe_name,
     tool_target,
     write_json,
+    write_text_atomic,
 )
 
 NAME = "Antigravity"
@@ -92,8 +93,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PERMISSION_MODES = ("default", "accept-edits", "plan")
 # So a caller that switches agents need not learn a second set of names for the same thing.
 PERMISSION_ALIASES = {"manual": "default", "dontAsk": "default", "acceptEdits": "accept-edits"}
-DEFAULT_MODEL = str(OPTIONS.get("antigravity_model") or NO_MODEL)
-DEFAULT_EFFORT = str(OPTIONS.get("antigravity_effort") or "")
+DEFAULT_MODEL = str(OPTIONS.get("antigravity_model") or "gemini-helium")
+DEFAULT_EFFORT = str(OPTIONS.get("antigravity_effort") or "low")
 DEFAULT_PERMISSION_MODE = str(OPTIONS.get("antigravity_permission_mode") or "accept-edits")
 
 # Headless, agy refuses whatever it would have asked about. The same things Claude Code may
@@ -132,7 +133,7 @@ AVAILABLE: dict[str, str | None] = {"version": None}
 
 # `agy login --status` answers without the network, but it is still a process to spawn, and
 # health is polled.
-SIGNED_IN_TTL_SEC = 30
+SIGNED_IN_TTL_SEC = 150
 SIGNED_IN: dict[str, Any] = {"value": False, "checked_at": float("-inf")}
 
 # agy renews its own sign-in whenever it runs, and only then. So it is run every few hours
@@ -156,7 +157,7 @@ STEP_TIMES = re.compile(r"^(?:Created|Completed) At: .*\n?", re.MULTILINE)
 
 
 def models() -> list[str]:
-    return [NO_MODEL, *MODELS]
+    return list(dict.fromkeys([NO_MODEL, *MODELS, DEFAULT_MODEL]))
 
 
 def tool_names(tools: list) -> list[str]:
@@ -172,6 +173,24 @@ def tool_names(tools: list) -> list[str]:
 def check_job(job: dict) -> None:
     """Refuse at once what the turn would only trip over once it ran."""
     tool_names(job.get("tools") or [])
+    if not signed_in():
+        raise ApiError(
+            503, f"{NAME} is not signed in: open its terminal and run `{HINTS['sign_in']}`"
+        )
+    model, effort = job.get("model") or NO_MODEL, job.get("effort")
+    if model == NO_MODEL:
+        return
+    # Only empty before the first look; if it stays so, there is nothing to judge by.
+    if not MODELS and not refresh_models():
+        return
+    slug = SLUG.fullmatch(model)
+    name, own = (model, None) if model in MODELS or not slug else (slug[1], slug[2])
+    if name not in MODELS or (own and own not in MODELS[name]):
+        raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(MODELS)}")
+    # A model that comes in one effort only is given none, whatever the console shows.
+    offered = [own] if own else MODELS[name]
+    if effort and offered and effort not in offered:
+        raise ApiError(400, f"{model} has no effort {effort!r}; it has {', '.join(offered)}")
 
 
 def denied_paths() -> list[str]:
@@ -220,8 +239,8 @@ def turn_settings(job: dict) -> dict:
     return settings
 
 
-def agent_file(job: dict, workdir: Path) -> Path:
-    return workdir / ".agents" / "agents" / f"turn-{safe_name(job['id'])}.md"
+def agents_folder(workdir: Path) -> Path:
+    return workdir / ".agents" / "agents"
 
 
 def write_agent(job: dict, workdir: Path) -> str | None:
@@ -234,16 +253,20 @@ def write_agent(job: dict, workdir: Path) -> str | None:
     bare = bool(job.get("lean")) or tools is not None
     if not bare and not job.get("system_prompt"):
         return None
-    path = agent_file(job, workdir)
     listed = "".join(f"  - {name}\n" for name in tool_names(tools or []))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        f"---\nname: {path.stem}\ndescription: One turn of the AI Agent add-on.\n"
+    # Named after what it says: turns asked the same way have the same command line, which is
+    # what lets one of them take a process started ahead.
+    rest = (
+        "\ndescription: One turn of the AI Agent add-on.\n"
         + ("excludeDefaultComponents: true\n" if bare else "")
         + (f"tools:\n{listed}" if listed else "")
         + f"---\n\n{job.get('system_prompt') or 'You are a helpful assistant.'}\n"
     )
-    return path.stem
+    name = f"turn-{hashlib.sha256(rest.encode()).hexdigest()[:16]}"
+    folder = agents_folder(workdir)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(folder / f"{name}.md", f"---\nname: {name}{rest}")
+    return name
 
 
 def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
@@ -265,8 +288,9 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     # A full slug names its effort already, and some models come in only one: agy refuses a
     # second opinion about either.
     slug = SLUG.fullmatch(model)
-    fixed = (slug is not None and slug[2]) or MODELS.get(model) == []
-    if job.get("effort") and not fixed:
+    fixed = slug is not None and slug[2] and model not in MODELS
+    # Not every model comes in every effort, and the one in the options may be missing here.
+    if job.get("effort") and not fixed and job["effort"] in MODELS.get(model, EFFORTS):
         argv += ["--effort", job["effort"]]
     if job.get("lean"):
         argv.append("--disable-slash-commands")
@@ -278,9 +302,24 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
 
 
 def after_turn(job: dict, workdir: Path) -> None:
-    agent_file(job, workdir).unlink(missing_ok=True)
+    # In the console's folder they are used again, by a process started ahead for one.
+    day_ago = time.time() - 24 * 3600
+    for path in agents_folder(workdir).glob("turn-*.md"):
+        if workdir != ACCOUNT.chat_dir or path.stat().st_mtime < day_ago:
+            path.unlink(missing_ok=True)
     if job.get("chat") and job.get("session_id"):
         change_chat(job["session_id"])
+
+
+def can_wait(job: dict) -> bool:
+    """Most of a short answer's wait is agy loading. Only in the console's folder, which every
+    chat turn shares: any other turn has a folder of its own that does not exist yet."""
+    return bool(job.get("chat")) and not job.get("command")
+
+
+def session_stamp(session: str) -> int | None:
+    path = transcript_path(session)
+    return path.stat().st_mtime_ns if path.is_file() else None
 
 
 def read_lines(path: Path) -> list[dict]:
@@ -478,8 +517,10 @@ def delete_session(session: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def signed_in() -> bool:
-    if time.monotonic() - SIGNED_IN["checked_at"] >= SIGNED_IN_TTL_SEC:
+def signed_in(force: bool = False) -> bool:
+    # Only a yes is remembered: whoever has just signed in should not have to wait.
+    recent = time.monotonic() - SIGNED_IN["checked_at"] < SIGNED_IN_TTL_SEC
+    if force or not (recent and SIGNED_IN["value"]):
         ok, _ = ACCOUNT.run([BINARY, "login", "--status"], timeout=30)
         SIGNED_IN.update(value=ok, checked_at=time.monotonic())
     return SIGNED_IN["value"]

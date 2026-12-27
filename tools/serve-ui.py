@@ -32,6 +32,7 @@ DATA = Path(tempfile.mkdtemp(prefix="serve-ui-"))
 (DATA / "options.json").write_text(
     json.dumps(
         {
+            "default_agent": "claude",
             "claude_model": "opus",
             "claude_effort": "medium",
             "claude_permission_mode": "manual",

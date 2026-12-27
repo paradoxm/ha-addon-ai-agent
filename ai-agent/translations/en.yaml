@@ -29,8 +29,8 @@ configuration:
   antigravity_model:
     name: "Antigravity: model"
     description: >-
-      default leaves the choice to Antigravity. Otherwise a model name as printed by
-      agy models in the terminal; the console offers the same list.
+      A model name as printed by agy models in the terminal, with or without its effort;
+      the console offers the same list. default leaves the choice to Antigravity.
   antigravity_effort:
     name: "Antigravity: reasoning effort"
     description: >-
@@ -92,6 +92,13 @@ configuration:
       the console — and the turns of one conversation still run one after another.
       Each is a CLI process of a few hundred megabytes; 1 brings back the old one-at-a-
       time queue.
+  ready_processes:
+    name: Processes kept ready
+    description: >-
+      Antigravity takes several seconds to load, so processes are started before anybody
+      asks: one for each way of asking that keeps coming back, and one for the latest
+      conversation. This is how many in all. Each takes a few hundred megabytes of memory
+      and serves one turn. 0 keeps none.
   synced_plugins:
     name: "Claude Code: plugins synced from claude.ai"
     description: >-

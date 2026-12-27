@@ -83,6 +83,18 @@ jobs = {agent: finished(job(agent)["id"]) for agent in AGENTS}
 for agent, state in jobs.items():
     check(f"{agent} finishes a job", state["status"] == "done", state["error"])
 
+lean = {"chat": True, "source": "probe", "lean": True, "system_prompt": "Be brief."}
+ahead = []
+for _ in range(6):
+    ahead.append(finished(job("antigravity", **lean)["id"]))
+    if ahead[-1].get("started_ahead"):
+        break
+    time.sleep(2)
+check(
+    "a turn is served by a process started ahead", bool(ahead[-1].get("started_ahead")), ahead[-1]
+)
+check("each such turn has a conversation of its own", len({a["session_id"] for a in ahead}) > 1)
+
 for agent, other in (AGENTS, AGENTS[::-1]):
     home, tmp = f"/data/home-{other}", f"/run/agent-{other}"
     folder = f"/data/jobs/{jobs[other]['id']}"

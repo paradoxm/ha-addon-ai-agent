@@ -29,7 +29,7 @@ RECORDS_DIR = DATA / "job-records"
 # How nginx proves itself when no api_token is set. Taken out of the environment at once, so
 # that nothing started from here inherits it.
 INTERNAL_TOKEN = os.environ.pop("ADDON_INTERNAL_TOKEN", "")
-INSTALLED_TTL_SEC = 60
+INSTALLED_TTL_SEC = 150
 
 # `fullmatch`, not `match`: with `$` a trailing newline slips through, which is
 # enough to inject a header via the download filename.
@@ -257,6 +257,10 @@ class Account:
         except (OSError, subprocess.SubprocessError) as exc:
             return False, f"{type(exc).__name__}: {exc}"
         return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+    def folders(self, path: Path) -> list[Path]:
+        with self.acting():
+            return [each for each in path.iterdir() if each.is_dir()] if path.is_dir() else []
 
     def exists(self, path: Path) -> bool:
         with self.acting():

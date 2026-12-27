@@ -1047,7 +1047,7 @@ def test_with_no_token_the_api_is_bound_to_localhost_only(addon, monkeypatch):
 
     assert bound["address"] == ("127.0.0.1", addon.PORT)
     assert bound["served"] is True
-    assert started == ["worker", "auto_update_loop", "auto_update_loop", "limit_watch"]
+    assert started == ["worker", "auto_update_loop", "auto_update_loop", "limit_watch", "loop"]
 
 
 def test_with_a_token_the_api_is_offered_to_the_network(addon, monkeypatch):

@@ -97,9 +97,10 @@ DEFAULT_MODEL = str(OPTIONS.get("antigravity_model") or "gemini-helium")
 DEFAULT_EFFORT = str(OPTIONS.get("antigravity_effort") or "low")
 DEFAULT_PERMISSION_MODE = str(OPTIONS.get("antigravity_permission_mode") or "accept-edits")
 
-# Headless, agy refuses whatever it would have asked about. The same things Claude Code may
-# always do here: commands and files. A convenience, not a security boundary.
-ALLOWED_ACTIONS = ("command(*)", "read_file(*)", "write_file(*)")
+# Headless, agy refuses whatever it would have asked about. Commands are the user's to allow.
+# A convenience, not a security boundary. Searching the web needs no permission.
+ALLOW_COMMANDS = OPTIONS.get("antigravity_allow_commands") is True
+ALLOWED_ACTIONS = ("read_file(*)", "write_file(*)", *(("command(*)",) if ALLOW_COMMANDS else ()))
 # The tools a turn may name, and what each needs to be allowed without asking. A closed list
 # because agy hangs on a name it does not know.
 TOOLS: dict[str, tuple[str, ...]] = {
@@ -230,6 +231,8 @@ def turn_settings(job: dict) -> dict:
         always = () if job.get("lean") else ALLOWED_ACTIONS
     else:
         always = tuple(action for name in tool_names(tools) for action in TOOLS[name])
+        if not ALLOW_COMMANDS:
+            always = tuple(action for action in always if action != "command(*)")
     rules["deny"] = list(dict.fromkeys([*(rules.get("deny") or []), *denied_paths()]))
     rules["allow"] = list(dict.fromkeys([*(rules.get("allow") or []), *always]))
     settings: dict[str, Any] = {"permissions": rules}
@@ -383,6 +386,8 @@ def stream_result(bookkeeping: Path) -> dict | None:
         # agy calls this a success. Nothing was done and nothing was said, so it is not.
         refused = {str(action.get("action")) for action in last["denied_actions"]}
         error = f"the turn was not allowed to use: {', '.join(sorted(refused))}"
+        if "command" in refused and not ALLOW_COMMANDS:
+            error += " (see the option antigravity_allow_commands)"
     return {
         "result": error or text,
         "is_error": error is not None,
@@ -401,8 +406,20 @@ def stream_session(bookkeeping: Path) -> str | None:
 
 
 def context_of(payload: dict, bookkeeping: Path | None = None) -> dict | None:
-    """agy does not say how large the model's window is, so there is nothing to compare to."""
-    return None
+    """How big the last prompt was. agy does not say how large the model's window is.
+
+    Of the last answer alone, as the turn's own totals add up every request it made.
+    `input_tokens` leaves out what came from the cache.
+    """
+    if bookkeeping is None:
+        return None
+    sizes = [
+        int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_tokens") or 0)
+        for step in stream_steps(bookkeeping)
+        if isinstance(usage := step.get("usage"), dict)
+    ]
+    used = next((size for size in reversed(sizes) if size), 0)
+    return {"used": used, "window": None, "left_percent": None} if used else None
 
 
 # --------------------------------------------------------------------------- #

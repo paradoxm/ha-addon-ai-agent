@@ -1,6 +1,6 @@
 ---
 name: AI Agent
-version: "1.1.1"
+version: "1.2.0"
 slug: ai_agent
 description: >-
   Claude Code and Google Antigravity side by side, with one console for talking to
@@ -40,6 +40,7 @@ options:
   antigravity_model: gemini-helium
   antigravity_effort: low
   antigravity_permission_mode: accept-edits
+  antigravity_allow_commands: false
   timeout_minutes: 90
   max_parallel: 5
   ready_processes: 3
@@ -66,6 +67,7 @@ schema:
   antigravity_model: str
   antigravity_effort: list(low|medium|high|xhigh|max)
   antigravity_permission_mode: list(default|accept-edits|plan)
+  antigravity_allow_commands: bool?
   # No default in `options` on purpose: giving an optional value a default makes
   # it required again.
   api_token: password?

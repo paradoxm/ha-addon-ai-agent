@@ -350,7 +350,9 @@ def test_an_ordinary_turn_keeps_everything_it_had(addon, client, monkeypatch):
     assert job["lean"] is False
     assert job["system_prompt"] is None
     assert job["tools"] is None
-    assert argv[0][argv[0].index("--allowedTools") + 1] == "Bash,Read,Write,Edit,Glob,Grep"
+    assert (
+        argv[0][argv[0].index("--allowedTools") + 1] == "Bash,Read,Write,Edit,Glob,Grep,WebSearch"
+    )
     for flag in ("--tools", "--disable-slash-commands", "--strict-mcp-config"):
         assert flag not in argv[0]
     assert not any(arg.startswith("--system-prompt") for arg in argv[0])

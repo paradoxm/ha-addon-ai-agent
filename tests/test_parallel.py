@@ -1,7 +1,5 @@
 """Several turns at once: different conversations side by side, one conversation in order."""
 
-import uuid
-
 import pytest
 from conftest import wait_until
 from test_jobs import create_job, wait_for_status
@@ -39,10 +37,16 @@ def test_two_conversations_run_side_by_side(addon, client, two_slots):
     assert health["max_parallel"] == 2
 
 
-def test_a_conversation_still_takes_its_turns_one_at_a_time(addon, client, two_slots):
+def test_a_conversation_still_takes_its_turns_one_at_a_time(
+    addon, client, two_slots, stub_behaviour
+):
     """Two turns resuming one transcript would both write it; the second waits, and a turn
     of another conversation goes past it meanwhile."""
-    session = str(uuid.uuid4())
+    stub_behaviour("STUB_SLEEP", "0")
+    opening = start(client, two_slots, "opening", chat=True, source="alice")
+    wait_for_status(client, opening, "done")
+    session = client.get(f"/jobs/{opening}").json["session_id"]
+    stub_behaviour("STUB_SLEEP", "300")
     first = start(client, two_slots, "first", chat=True, source="alice", resume=session)
     second = start(client, two_slots, "second", chat=True, source="alice", resume=session)
     other = start(client, two_slots, "elsewhere", chat=True, source="alice")

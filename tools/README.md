@@ -3,6 +3,24 @@
 Development helpers. None of these ship inside the add-on image, which copies
 `www/`, the Python files and the two shell scripts and installs no Node runtime.
 
+## Before a push
+
+```bash
+tools/check.sh
+```
+
+All of what follows in one go: linters, both suites, server coverage below 100% of statements
+failing the run, a scan for credentials, the image build and the isolation check. After the
+push, the same image from what was really published:
+
+```bash
+git clone https://github.com/paradoxm/ha-addon-ai-agent /tmp/ai-agent-published
+```
+
+```bash
+docker build -t ai-agent-published /tmp/ai-agent-published/ai-agent
+```
+
 ## Tests
 
 The add-on's own tests live in `../tests`. Nothing has to be installed for the
@@ -34,11 +52,7 @@ python3 -m coverage run --source=ai-agent -m pytest tests -q
 python3 -m coverage report --show-missing
 ```
 
-The run fails below 100% of statements. The interface has tests
-of its own. Both suites and both linters run on every pull request
-(`.github/workflows/tests.yml`), and `main` takes nothing that is not green. The two original
-standard-library check scripts that used to live here have been retired: everything
-they covered is in `tests/`, and keeping both meant two places to update.
+The interface has tests of its own.
 
 ## Linting
 
@@ -73,7 +87,7 @@ docker build -t ai-agent ai-agent && tools/check-isolation.sh ai-agent
 ```
 
 Starts the image with the stand-in CLIs and, as each agent's own user, tries to reach the other's
-files, processes and terminal, the options, the tokens and the API. Runs in CI on every push.
+files, processes and terminal, the options, the tokens and the API.
 
 ## Another agent
 

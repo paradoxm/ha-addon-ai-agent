@@ -3,9 +3,14 @@
 import hashlib
 import io
 import json
+import os
 import re
+import subprocess
+import sys
 import tarfile
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 from conftest import REPO_ROOT
@@ -190,7 +195,7 @@ def test_a_refused_command_is_a_failure_although_agy_calls_it_a_success(client, 
 
     assert (done["status"], done["error"]) == (
         "failed",
-        "the turn was not allowed to use: command",
+        "the turn was not allowed to use: command (see the option antigravity_allow_commands)",
     )
     assert [n["text"] for n in client.get("/chat").json["notices"]] == ["Step was canceled"]
 
@@ -286,7 +291,7 @@ def test_the_command_line_of_an_ordinary_turn(addon, tmp_path):
     assert argv[argv.index("--effort") + 1] == "low"
     assert "--model" not in argv and "--agent" not in argv
     allowed = json.loads(argv[argv.index("--settings") + 1])["permissions"]["allow"]
-    assert allowed == ["command(*)", "read_file(*)", "write_file(*)"]
+    assert allowed == ["read_file(*)", "write_file(*)"]
 
 
 def test_effort_is_left_out_where_the_model_settles_it(addon, tmp_path):
@@ -301,6 +306,40 @@ def test_effort_is_left_out_where_the_model_settles_it(addon, tmp_path):
     assert "--effort" in turn(addon, tmp_path, model="gemini-stub", effort="low")[0]
     assert "--effort" not in turn(addon, tmp_path, model="gemini-stub-low", effort="high")[0]
     assert "--effort" not in turn(addon, tmp_path, model="gemini-single", effort="high")[0]
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_commands_are_for_the_user_to_allow(addon, monkeypatch, tmp_path, allowed):
+    """Whether the turn names the tool or not."""
+    agy = addon.agent_antigravity
+    monkeypatch.setattr(agy, "ALLOW_COMMANDS", allowed)
+    argv, _ = turn(addon, tmp_path, tools=["Bash", "Read"])
+
+    rules = json.loads(argv[argv.index("--settings") + 1])["permissions"]["allow"]
+    assert rules == (["command(*)"] if allowed else []) + ["read_file(*)"]
+
+
+def test_the_option_is_what_allows_them():
+    code = "import agent_antigravity as a; print(a.ALLOWED_ACTIONS)"
+    for value, expected in ((True, True), (False, False), (None, False)):
+        with tempfile.TemporaryDirectory() as data:
+            (Path(data) / "options.json").write_text(
+                json.dumps({"antigravity_allow_commands": value})
+            )
+            done = subprocess.run(  # noqa: S603 - our own interpreter
+                [sys.executable, "-c", code],
+                env={**os.environ, "ADDON_DATA": data, "PYTHONPATH": str(REPO_ROOT / "ai-agent")},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        assert ("command(*)" in done.stdout) is expected
+
+
+def test_the_size_of_a_conversation_is_told_without_a_window(addon, client, tmp_path):
+    assert ask(client)["context"] == {"used": 20300, "window": None, "left_percent": None}
+    assert addon.agent_antigravity.context_of({}) is None
+    assert addon.agent_antigravity.context_of({}, tmp_path) is None
 
 
 def test_default_mode_is_the_empty_setting(addon, tmp_path):
@@ -319,7 +358,7 @@ def test_saved_permission_rules_survive_the_turn_s_own(addon, tmp_path):
     rules = json.loads(argv[argv.index("--settings") + 1])["permissions"]
     path.unlink()
 
-    assert rules["allow"][0] == "mcp(*)" and "command(*)" in rules["allow"]
+    assert rules["allow"] == ["mcp(*)", "read_file(*)", "write_file(*)"]
     assert rules["deny"][0] == "command(rm)"
     assert f"read_file({addon.agent_claude.HOME})" in rules["deny"]
 

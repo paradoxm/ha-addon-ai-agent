@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0
+
+- **Changed: Antigravity runs commands only if you allow it**, with the new option
+  `antigravity_allow_commands`, off by default. Skills that run scripts need it.
+- Claude Code may search the web without asking, as Antigravity may.
+- Antigravity's jobs report the size of the conversation in `context.used`; `window` is `null`,
+  because its CLI does not say.
+- `/compact` sent as a prompt compacts the conversation with either agent.
+- A job created and never started is removed after a day.
+- Fixed: a request sent right after changing settings could be answered under the old ones.
+
 ## 1.1.1
 
 - Fixed: the panel answered `403 Forbidden` where the Supervisor has an IPv6 address as well

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Everything to run before a push, in about three minutes: linters, tests, a scan for
+# credentials, the image, and an attack on it as each agent. Stops at the first failure.
+#
+#     tools/check.sh
+#
+# Needs Docker, Node and: python3 -m pip install ruff==0.16.3 mypy==2.3.0 pytest pytest-cov
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image="ai-agent-addon:check"
+
+step() { printf '\n== %s\n' "$1"; }
+
+step "ruff, mypy"
+python3 -m ruff check .
+python3 -m ruff format --check .
+python3 -m mypy ai-agent/api.py tools/*.py --ignore-missing-imports
+
+step "shellcheck, hadolint"
+docker run --rm -v "${PWD}:/mnt:ro" koalaman/shellcheck:stable \
+    ai-agent/run.sh ai-agent/shell.sh tools/check.sh tools/check-isolation.sh
+docker run --rm -i hadolint/hadolint hadolint --failure-threshold error - < ai-agent/Dockerfile
+
+step "interface"
+[ -d node_modules ] || npm ci
+npm run --silent lint
+npm test --silent 2>&1 | grep -E '^(not ok|# (pass|fail))'
+
+step "server"
+python3 -m pytest tests -q --cov=ai-agent --cov-report=term --cov-fail-under=100
+
+step "credentials"
+# Every commit and whatever is not committed yet: a token removed later was still published.
+docker run --rm -v "${PWD}:/repo:ro" zricethezav/gitleaks:latest git /repo --redact --no-banner
+git diff HEAD | docker run --rm -i zricethezav/gitleaks:latest stdin --redact --no-banner
+
+step "image"
+docker build -q -t "${image}" ai-agent
+tools/check-isolation.sh "${image}"
+
+printf '\nAll checks passed.\n'

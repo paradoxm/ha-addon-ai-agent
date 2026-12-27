@@ -51,6 +51,10 @@ def run(argv: list) -> int:
         emit("result", "", {"status": "ERROR", "response": "", "error": error})
         return 1
 
+    if "--conversation" in argv and not (BRAIN / session).is_dir():
+        error = f'conversation "{session}" not found'
+        emit("result", session, {"status": "ERROR", "response": "", "error": error})
+        return 1
     # Before the first prompt, as the real one: the conversation, and the line that names it.
     (BRAIN / session).mkdir(parents=True, exist_ok=True)
     emit("init", session, {"cwd": os.getcwd(), "tools": [], "agent": value_of(argv, "--agent")})
@@ -97,8 +101,9 @@ def run(argv: list) -> int:
 
     # The arguments are given back, which is how a test sees what the add-on asked for.
     reply = f"agy heard: {prompt}"
+    tokens = {"input_tokens": 300, "cache_read_tokens": 20000, "output_tokens": 9}
     step(session, 2, "ACTIVE", "agent_response", text_delta=reply[:9])
-    step(session, 2, "DONE", "agent_response", text_delta=reply[9:] + "\n")
+    step(session, 2, "DONE", "agent_response", text_delta=reply[9:] + "\n", usage=tokens)
     write("MODEL", "PLANNER_RESPONSE", reply)
     emit("result", session, {"status": "SUCCESS", "response": reply + "\n"})
     return 0

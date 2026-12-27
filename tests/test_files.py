@@ -32,7 +32,7 @@ def test_both_files_are_offered_with_their_paths_and_kinds(addon, client):
         },
         {
             "key": "memory",
-            "path": str(addon.HOME / ".claude" / "CLAUDE.md"),
+            "path": str(addon.agent_claude.HOME / ".claude" / "CLAUDE.md"),
             "kind": "markdown",
             "exists": False,
         },
@@ -49,7 +49,7 @@ def test_a_file_that_does_not_exist_yet_reads_as_empty(client):
 
 def test_a_file_is_returned_exactly_as_it_is_on_disk(addon, client):
     written = "# House rules\n\nAnswer in Russian.\n\ttabs and  spaces  kept\n"
-    (addon.HOME / ".claude" / "CLAUDE.md").write_text(written)
+    (addon.agent_claude.HOME / ".claude" / "CLAUDE.md").write_text(written)
 
     answer = client.get("/files/memory")
 
@@ -63,11 +63,11 @@ def test_what_is_saved_is_what_lands_on_disk(addon, client):
 
     assert answer.status == 200
     assert answer.json["bytes"] == len("Keep it short.\n")
-    assert (addon.HOME / ".claude" / "CLAUDE.md").read_text() == "Keep it short.\n"
+    assert (addon.agent_claude.HOME / ".claude" / "CLAUDE.md").read_text() == "Keep it short.\n"
 
 
 def test_the_directory_is_made_if_it_is_not_there(addon, client):
-    directory = addon.HOME / ".claude"
+    directory = addon.agent_claude.HOME / ".claude"
     for leftover in directory.iterdir():
         if leftover.is_file():
             leftover.unlink()
@@ -156,7 +156,7 @@ def test_more_than_the_editor_will_hold_is_refused_before_it_is_written(addon, c
     answer = client.request("PUT", "/files/memory", body=b"x" * (addon.MAX_EDITABLE_BYTES + 1))
 
     assert answer.status == 413
-    assert not (addon.HOME / ".claude" / "CLAUDE.md").exists()
+    assert not (addon.agent_claude.HOME / ".claude" / "CLAUDE.md").exists()
 
 
 def test_a_file_that_cannot_be_read_is_reported_rather_than_returned_empty(
@@ -169,7 +169,7 @@ def test_a_file_that_cannot_be_read_is_reported_rather_than_returned_empty(
             raise OSError("input/output error")
         return original_read_text(self, *args, **kwargs)
 
-    (addon.HOME / ".claude" / "CLAUDE.md").write_text("something")
+    (addon.agent_claude.HOME / ".claude" / "CLAUDE.md").write_text("something")
     monkeypatch.setattr(addon.Path, "read_text", refuse)
 
     answer = client.get("/files/memory")

@@ -817,7 +817,7 @@ def test_a_job_record_that_cannot_be_rewritten_does_not_stop_the_reconciler(addo
 
 
 def test_no_jobs_directory_at_all_lists_no_jobs(addon, monkeypatch, tmp_path):
-    monkeypatch.setattr(addon, "JOBS_DIR", tmp_path / "not-created")
+    monkeypatch.setattr(addon, "RECORDS_DIR", tmp_path / "not-created")
 
     assert addon.list_jobs() == []
 
@@ -854,10 +854,10 @@ def test_a_file_that_vanishes_mid_walk_does_not_break_the_listing(addon, monkeyp
 
 
 def test_no_skills_directory_lists_nothing_rather_than_failing(addon, monkeypatch, tmp_path):
-    monkeypatch.setattr(addon, "SKILLS_DIR", tmp_path / "not-created")
+    monkeypatch.setattr(addon.agent_claude, "SKILLS_DIR", tmp_path / "not-created")
 
-    assert addon.list_skills() == []
-    assert addon.count_skills() == 0
+    assert addon.list_skills("claude") == []
+    assert addon.count_skills("claude") == 0
 
 
 @pytest.mark.parametrize(
@@ -893,7 +893,7 @@ def test_a_skill_md_that_cannot_be_read_yields_nothing(addon, tmp_path):
 
 
 def test_a_skill_whose_files_vanish_mid_walk_still_reports(addon, monkeypatch):
-    skill = addon.SKILLS_DIR / "vanishing"
+    skill = addon.agent_claude.SKILLS_DIR / "vanishing"
     skill.mkdir(exist_ok=True)
     (skill / "notes.md").write_text("about to disappear")
     original_is_file = addon.Path.is_file
@@ -909,7 +909,7 @@ def test_a_skill_whose_files_vanish_mid_walk_still_reports(addon, monkeypatch):
         meta = addon.skill_meta(skill)
     finally:
         monkeypatch.undo()
-        addon.delete_skill("vanishing")
+        addon.delete_skill("vanishing", ["claude"])
 
     assert meta["name"] == "vanishing"
     assert meta["files"] == 1
@@ -1022,6 +1022,7 @@ def test_the_daily_loop_keeps_checking(addon, monkeypatch):
 
 
 def test_with_no_token_the_api_is_bound_to_localhost_only(addon, monkeypatch):
+    monkeypatch.setattr(addon.os, "umask", lambda _mask: 0o022)
     bound = {}
 
     class FakeServer:
@@ -1033,7 +1034,7 @@ def test_with_no_token_the_api_is_bound_to_localhost_only(addon, monkeypatch):
 
     started = []
     monkeypatch.setattr(addon, "ThreadingHTTPServer", FakeServer)
-    monkeypatch.setattr(addon, "API_TOKEN", "")
+    monkeypatch.setattr(addon, "ON_THE_NETWORK", False)
     monkeypatch.setattr(
         addon.threading,
         "Thread",
@@ -1050,6 +1051,7 @@ def test_with_no_token_the_api_is_bound_to_localhost_only(addon, monkeypatch):
 
 
 def test_with_a_token_the_api_is_offered_to_the_network(addon, monkeypatch):
+    monkeypatch.setattr(addon.os, "umask", lambda _mask: 0o022)
     bound = {}
 
     class FakeServer:
@@ -1071,12 +1073,12 @@ def test_with_a_token_the_api_is_offered_to_the_network(addon, monkeypatch):
     assert bound["address"] == ("0.0.0.0", addon.PORT)
 
 
-def test_without_a_token_a_request_needs_none(addon, client, monkeypatch):
+def test_it_does_not_start_without_any_token(addon, monkeypatch):
+    """The agents run on this machine: an API open to localhost is open to each of them."""
     monkeypatch.setattr(addon, "API_TOKEN", "")
 
-    answer = client.get("/health", token=None)
-
-    assert answer.status == 200
+    with pytest.raises(SystemExit, match="no token"):
+        addon.main()
 
 
 # --------------------------------------------------------------------------- #

@@ -1,7 +1,7 @@
 # tools
 
 Development helpers. None of these ship inside the add-on image, which copies
-`www/`, the four Python files and the two shell scripts and installs no Node runtime.
+`www/`, the Python files and the two shell scripts and installs no Node runtime.
 
 ## Tests
 
@@ -65,6 +65,21 @@ CLIs, and serves `www/` in front of it the way nginx does in the image.
 and desktop, plus the drawer and the updates tab. jsdom can drive the page but
 cannot show it, and every complaint about this UI so far has been about something
 only a rendered page reveals.
+
+## Keeping the agents apart
+
+```bash
+docker build -t ai-agent ai-agent && tools/check-isolation.sh ai-agent
+```
+
+Starts the image with the stand-in CLIs and, as each agent's own user, tries to reach the other's
+files, processes and terminal, the options, the tokens and the API. Runs in CI on every push.
+
+## Another agent
+
+The server and the console know no agent by name. One more is a module with the names listed in
+`agents.Agent`, a line in `agents.AGENTS`, its user in the `Dockerfile`, its terminal in `run.sh`
+and `nginx.conf`, and its options. `tests/test_contract.py` then runs against it as it is.
 
 ## Icons
 

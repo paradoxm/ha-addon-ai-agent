@@ -14,9 +14,9 @@ def install(client, archive, query=""):
 @pytest.fixture(autouse=True)
 def no_skills_left_behind(addon):
     """Each test starts with an empty skills directory and leaves one behind."""
-    for existing in addon.SKILLS_DIR.iterdir():
-        if existing.is_dir():
-            addon.delete_skill(existing.name) if not existing.name.startswith(".") else None
+    for existing in addon.agent_claude.SKILLS_DIR.iterdir():
+        if existing.is_dir() and not existing.name.startswith("."):
+            addon.delete_skill(existing.name, list(addon.AGENTS))
     yield
 
 
@@ -87,7 +87,7 @@ def test_installing_over_an_existing_skill_replaces_it(addon, client):
 
     install(client, tar_skill(name="replaced", extra_files={"new.txt": "here"}))
 
-    installed = addon.SKILLS_DIR / "replaced"
+    installed = addon.agent_claude.SKILLS_DIR / "replaced"
     assert (installed / "new.txt").is_file()
     assert not (installed / "old.txt").exists()
 
@@ -95,7 +95,7 @@ def test_installing_over_an_existing_skill_replaces_it(addon, client):
 def test_a_symlink_where_the_skill_should_go_is_replaced_not_written_through(addon, client):
     outside = addon.DATA / "outside-the-skills-directory"
     outside.mkdir(exist_ok=True)
-    link = addon.SKILLS_DIR / "linked"
+    link = addon.agent_claude.SKILLS_DIR / "linked"
     link.symlink_to(outside)
 
     install(client, tar_skill(name="linked"))
@@ -179,7 +179,7 @@ def test_an_archive_without_a_skill_md_is_refused(client):
 def test_a_failed_install_leaves_no_staging_directory_behind(addon, client):
     install(client, b"not an archive")
 
-    assert not (addon.SKILLS_DIR / ".incoming").exists()
+    assert not (addon.agent_claude.SKILLS_DIR / ".incoming").exists()
 
 
 def test_a_skill_can_be_downloaded_and_holds_what_was_uploaded(client):
@@ -240,7 +240,7 @@ def test_the_skill_count_in_health_follows_what_is_installed(client):
 
 
 def test_a_skill_directory_starting_with_a_dot_is_not_listed(addon, client):
-    (addon.SKILLS_DIR / ".hidden-work-in-progress").mkdir(exist_ok=True)
+    (addon.agent_claude.SKILLS_DIR / ".hidden-work-in-progress").mkdir(exist_ok=True)
 
     listed = [skill["name"] for skill in client.get("/skills").json["skills"]]
 
@@ -248,7 +248,7 @@ def test_a_skill_directory_starting_with_a_dot_is_not_listed(addon, client):
 
 
 def test_a_skill_whose_frontmatter_is_unterminated_still_lists(addon, client):
-    broken = addon.SKILLS_DIR / "unterminated"
+    broken = addon.agent_claude.SKILLS_DIR / "unterminated"
     broken.mkdir(exist_ok=True)
     (broken / "SKILL.md").write_text("---\nname: unterminated\ndescription: never closed\n")
 

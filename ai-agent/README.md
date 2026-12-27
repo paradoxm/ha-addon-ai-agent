@@ -10,11 +10,13 @@ Runs [Claude Code](https://code.claude.com/docs) and
 - **Both agents at once**: a turn of one never waits for the other.
 - **An HTTP API**, so another add-on, an automation or a script on the LAN can send a
   prompt with input files to the agent it names, watch the turn, and download the results.
-- **Skills**, installed once and used by both.
+- **Kept apart**: each agent has its own Unix user, home, terminal and sign-in, and cannot
+  open the other's files.
+- **Skills**, installed once for both.
 - **A guard on each plan's allowance**: a turn is refused when a window is already spent,
   frozen where it stands when it runs into the wall, and carries on once it resets.
 - **Self-updating**, and **sign-ins kept alive**, in the add-on's own `/data`.
-- **A terminal**, for signing in once and for working by hand.
+- **A terminal for each agent**, for signing in once and for working by hand.
 
 No Home Assistant folder is mapped, and no other add-on needs filesystem access.
 

@@ -29,7 +29,6 @@ ADDON = HERE.parent / "ai-agent"
 WWW = ADDON / "www"
 
 DATA = Path(tempfile.mkdtemp(prefix="serve-ui-"))
-(DATA / "home" / ".claude").mkdir(parents=True)
 (DATA / "options.json").write_text(
     json.dumps(
         {
@@ -52,6 +51,7 @@ shutil.copy(HERE / "stub-agy.py", BIN / "agy")
 os.environ["PATH"] = f"{BIN}{os.pathsep}{os.environ['PATH']}"
 os.environ["ADDON_DATA"] = str(DATA)
 
+os.environ["ADDON_INTERNAL_TOKEN"] = TOKEN = "serve-ui-only"  # noqa: S105 - throwaway
 sys.path.insert(0, str(ADDON))
 import api  # noqa: E402  the environment above has to be in place first
 
@@ -124,7 +124,10 @@ class Proxy(SimpleHTTPRequestHandler):
             method,
             self.path[4:] or "/",
             body=body,
-            headers={"Content-Type": self.headers.get("Content-Type", "application/json")},
+            headers={
+                "Content-Type": self.headers.get("Content-Type", "application/json"),
+                "Authorization": f"Bearer {TOKEN}",
+            },
         )
         answer = upstream.getresponse()
         payload = answer.read()
@@ -144,10 +147,8 @@ class Proxy(SimpleHTTPRequestHandler):
 
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
-    api.link_skills()
-    api.agent_antigravity.refresh_models()
-    api.JOBS_DIR.mkdir(parents=True, exist_ok=True)
-    api.CHAT_DIR.mkdir(parents=True, exist_ok=True)
+    api.prepare()
+    api.AGENTS["antigravity"].keep_the_sign_in_warm()
     threading.Thread(target=api.worker, daemon=True).start()
     threading.Thread(
         target=ThreadingHTTPServer(("127.0.0.1", API_PORT), api.Handler).serve_forever,

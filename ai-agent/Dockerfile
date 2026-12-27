@@ -32,9 +32,20 @@ RUN case "$(uname -m)" in \
 # Neither agent is in the image: the add-on downloads both into /data at first start,
 # where their updates have to live anyway.
 
+# A user for each agent, so that neither can open the other's files. Fixed ids, because
+# what they own outlives the image.
+RUN for agent in claude:2001 antigravity:2002; do \
+        groupadd --gid "${agent#*:}" "agent-${agent%:*}" \
+        && useradd --uid "${agent#*:}" --gid "${agent#*:}" --shell /bin/bash \
+            --no-create-home --home-dir "/data/home-${agent%:*}" "agent-${agent%:*}" \
+        || exit 1; \
+    done
+
 COPY nginx.conf /etc/nginx/nginx.conf.template
 COPY www /www
-COPY api.py common.py agent_claude.py agent_antigravity.py run.sh shell.sh /
+COPY api.py common.py agents.py agent_claude.py agent_antigravity.py run.sh shell.sh /
+# Claude Code reads these before anything a user or a project says.
+COPY claude-code /etc/claude-code
 RUN chmod a+x /run.sh /shell.sh
 
 # Supervisor maps an unhealthy container to a restart when the add-on's Watchdog
@@ -43,10 +54,13 @@ RUN chmod a+x /run.sh /shell.sh
 # API: the same thing the Supervisor used to probe from outside, proving nginx and the
 # API together, where either dying alone would leave the container looking alive.
 # /ping is the token-free liveness route; nginx adds the token for everything else.
-# The second covers ttyd, which nothing else would notice.
+# The rest covers the two terminals, which nothing else would notice.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
     CMD curl -fsS -o /dev/null http://127.0.0.1:8099/api/ping \
-        && curl -fsS -o /dev/null http://127.0.0.1:7681/terminal/
+        && curl -fsS -o /dev/null --unix-socket /run/terminals/claude.sock \
+            http://localhost/terminal/claude/ \
+        && curl -fsS -o /dev/null --unix-socket /run/terminals/antigravity.sock \
+            http://localhost/terminal/antigravity/
 
 # No LABEL block on purpose: Supervisor passes io.hass.name/description/url/arch
 # and io.hass.version from config.yaml as build-time --label arguments, which win

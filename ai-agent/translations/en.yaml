@@ -38,9 +38,9 @@ configuration:
   antigravity_permission_mode:
     name: "Antigravity: permission mode"
     description: >-
-      accept-edits writes files and runs commands inside the add-on without asking.
-      default refuses what would need a question, because nobody is there to answer it.
-      plan only reads and proposes.
+      Commands and files are allowed in the first two, as the agent's own unprivileged
+      user. Whatever else would need a question is refused, because nobody is there to
+      answer it; accept-edits asks about less than default. plan only reads and proposes.
   api_token:
     name: API token
     description: >-

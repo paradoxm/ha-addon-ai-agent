@@ -32,7 +32,7 @@ def configure(addon, scope, name, definition):
         config.setdefault("mcpServers", {})[name] = definition
     else:
         projects = config.setdefault("projects", {})
-        here = projects.setdefault(str(addon.CHAT_DIR), {})
+        here = projects.setdefault(str(addon.agent_claude.CHAT_DIR), {})
         here.setdefault("mcpServers", {})[name] = definition
     addon.agent_claude.CLI_CONFIG_PATH.write_text(json.dumps(config))
 

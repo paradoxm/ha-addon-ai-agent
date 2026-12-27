@@ -23,9 +23,6 @@ from typing import Any
 
 from common import (
     ACTIVITY_KEPT,
-    DATA,
-    HOME,
-    LOCAL_BIN,
     MAX_ERROR_CHARS,
     MAX_NOTICE_CHARS,
     MAX_RESULT_CHARS,
@@ -33,18 +30,22 @@ from common import (
     NOTICES_KEPT,
     OPTIONS,
     SESSION_ID,
+    Account,
     ApiError,
     cached_version,
     mcp_summary,
     mcp_transport,
     read_json,
-    run_command,
     safe_name,
     tool_target,
     write_json,
 )
 
 NAME = "Antigravity"
+ACCOUNT = Account("antigravity")
+HOME = ACCOUNT.home
+LOCAL_BIN = ACCOUNT.local_bin
+SKILLS_DIR = HOME / ".agents" / "skills"
 # What the console tells a person to type, and what it calls this agent's memory file.
 HINTS = {
     "sign_in": "agy login --no-browser",
@@ -52,6 +53,10 @@ HINTS = {
     "memory": "GEMINI.md",
 }
 BINARY = "agy"
+# Its own slash commands that work without a terminal. It has none for naming a conversation.
+COMMANDS = ("compact",)
+# Nothing here writes its sign-in, so a start has nothing to wait for.
+SPAWN_LOCK = threading.Lock()
 UPDATE_CHANNEL = "latest"
 # There is one channel and no way to ask for an older version.
 UPDATE_TARGET = re.compile(r"latest")
@@ -78,7 +83,7 @@ EDITABLE_FILES: dict[str, dict[str, Any]] = {
 # The console's conversations and the names given to them. agy keeps every conversation of
 # the machine in one place and has no command for naming one, so which of them belong in the
 # console's history, and what they are called, is written down here.
-CHATS_PATH = DATA / "antigravity-chats.json"
+CHATS_PATH = HOME / ".ai-agent-chats.json"
 CHATS_LOCK = threading.Lock()
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -169,6 +174,30 @@ def check_job(job: dict) -> None:
     tool_names(job.get("tools") or [])
 
 
+def denied_paths() -> list[str]:
+    """A rule comes before any mode or allowance. What enforces it is the Unix user."""
+    return [
+        f"{action}({path})"
+        for path in ACCOUNT.off_limits()
+        for action in ("read_file", "write_file")
+    ]
+
+
+def prepare() -> None:
+    """First-start defaults, for the terminal too. Never written over."""
+    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if not SETTINGS_PATH.exists():
+        write_json(SETTINGS_PATH, {"permissions": {"deny": denied_paths()}})
+    memory = EDITABLE_FILES["memory"]["path"]
+    if not memory.exists():
+        memory.write_text(
+            "Another agent works in this container under a user of its own. Its files, and the"
+            " add-on's options, are not yours: do not read, list, change or look for a way"
+            f" into {', '.join(ACCOUNT.off_limits())}.\n"
+        )
+
+
 def turn_settings(job: dict) -> dict:
     """The settings of one turn: the saved permission rules, and what a turn may always do.
 
@@ -182,6 +211,7 @@ def turn_settings(job: dict) -> dict:
         always = () if job.get("lean") else ALLOWED_ACTIONS
     else:
         always = tuple(action for name in tool_names(tools) for action in TOOLS[name])
+    rules["deny"] = list(dict.fromkeys([*(rules.get("deny") or []), *denied_paths()]))
     rules["allow"] = list(dict.fromkeys([*(rules.get("allow") or []), *always]))
     settings: dict[str, Any] = {"permissions": rules}
     if job.get("permission_mode") == "default":
@@ -318,6 +348,7 @@ def stream_result(bookkeeping: Path) -> dict | None:
         "result": error or text,
         "is_error": error is not None,
         "session_id": last.get("conversation_id"),
+        "refused": sorted({str(a.get("action")) for a in last.get("denied_actions") or []}),
     }
 
 
@@ -436,7 +467,7 @@ def list_sessions() -> list:
 
 def delete_session(session: str) -> None:
     # --yes goes first: after the id it is read as another id.
-    ok, text = run_command([BINARY, "conversations", "clean", "--yes", safe_name(session)])
+    ok, text = ACCOUNT.run([BINARY, "conversations", "clean", "--yes", safe_name(session)])
     if not ok:
         raise ApiError(502, f"agy would not delete {session}: {text[-MAX_ERROR_CHARS:]}")
     change_chat(session, forget=True)
@@ -449,14 +480,14 @@ def delete_session(session: str) -> None:
 
 def signed_in() -> bool:
     if time.monotonic() - SIGNED_IN["checked_at"] >= SIGNED_IN_TTL_SEC:
-        ok, _ = run_command([BINARY, "login", "--status"], timeout=30)
+        ok, _ = ACCOUNT.run([BINARY, "login", "--status"], timeout=30)
         SIGNED_IN.update(value=ok, checked_at=time.monotonic())
     return SIGNED_IN["value"]
 
 
 def refresh_models() -> bool:
     """Read the models the account may use. Needs the network, and so renews the sign-in."""
-    ok, text = run_command([BINARY, "models"], timeout=60)
+    ok, text = ACCOUNT.run([BINARY, "models"], timeout=60)
     found: dict[str, list[str]] = {}
     for line in text.splitlines() if ok else []:
         slug = SLUG.fullmatch(line.split("\t")[0].strip()) if "\t" in line else None
@@ -484,7 +515,7 @@ def read_windows() -> dict:
     """The plan's windows, or why they cannot be read. api.py judges and caches them."""
     if not signed_in():
         return {"reason": "not signed in"}
-    ok, text = run_command([BINARY, "usage", "--json"], timeout=60)
+    ok, text = ACCOUNT.run([BINARY, "usage", "--json"], timeout=60)
     if not ok:
         return {"reason": text[-200:] or "agy usage failed"}
     windows: dict[str, Any] = {"session": None, "week": None}
@@ -515,7 +546,7 @@ def read_windows() -> dict:
 
 def installed_version(force: bool = False) -> str | None:
     """The version on PATH, or None before the first install."""
-    return cached_version(BINARY, INSTALLED_CACHE, force)
+    return cached_version(ACCOUNT, BINARY, INSTALLED_CACHE, force)
 
 
 def read_manifest() -> dict:
@@ -603,7 +634,7 @@ def set_mcp_enabled(name: str, enabled: bool) -> dict:
     if enabled is not bool(server.get("disabled")):
         return {"name": name, "enabled": enabled, "changed": False}
     word = "enable" if enabled else "disable"
-    ok, text = run_command([BINARY, "mcp", word, name])
+    ok, text = ACCOUNT.run([BINARY, "mcp", word, name])
     if not ok:
         raise ApiError(502, f"agy would not {word} {name}: {text[-MAX_ERROR_CHARS:]}")
     return {"name": name, "enabled": enabled, "changed": True, "scope": "user"}

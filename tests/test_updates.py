@@ -23,7 +23,7 @@ def a_freshly_installed_cli(addon):
     stand-in remembers what was installed into it — both have to go, or one test's
     update is the next one's starting point.
     """
-    marker = addon.HOME / ".stub-installed-version"
+    marker = addon.agent_claude.HOME / ".stub-installed-version"
 
     def reset():
         marker.unlink(missing_ok=True)

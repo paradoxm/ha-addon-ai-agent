@@ -741,7 +741,7 @@ def test_a_lock_left_by_a_dead_cli_is_cleared(addon, monkeypatch, signed_in_yest
 
 
 def test_a_lock_that_vanishes_while_looked_at_is_simply_tried_again(addon, monkeypatch):
-    path = addon.HOME / "gone.lock"
+    path = addon.agent_claude.HOME / "gone.lock"
 
     def raced(self, *args, **kwargs):
         raise FileExistsError(self)

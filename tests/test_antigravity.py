@@ -255,7 +255,8 @@ def test_saved_permission_rules_survive_the_turn_s_own(addon, tmp_path):
     path.unlink()
 
     assert rules["allow"][0] == "mcp(*)" and "command(*)" in rules["allow"]
-    assert rules["deny"] == ["command(rm)"]
+    assert rules["deny"][0] == "command(rm)"
+    assert f"read_file({addon.agent_claude.HOME})" in rules["deny"]
 
 
 def test_a_lean_turn_is_a_custom_agent_with_the_tools_it_named(addon, tmp_path):
@@ -352,7 +353,7 @@ def test_a_spent_week_stops_agy_and_not_claude(client, stub_behaviour):
 def test_limits_that_cannot_be_read_stop_nothing(addon, client, monkeypatch, answer, reason):
     agy = addon.agent_antigravity
     monkeypatch.setattr(agy, "signed_in", lambda: True)
-    monkeypatch.setattr(agy, "run_command", lambda *_args, **_more: answer)
+    monkeypatch.setattr(agy.ACCOUNT, "run", lambda *_args, **_more: answer)
 
     reading = addon.read_usage("antigravity", force=True)
 
@@ -367,7 +368,7 @@ def test_the_fullest_group_of_models_is_the_one_shown(addon, monkeypatch):
     ]
     text = json.dumps({"command": {"data": {"groups": groups}}})
     monkeypatch.setattr(agy, "signed_in", lambda: True)
-    monkeypatch.setattr(agy, "run_command", lambda *_args, **_more: (True, text))
+    monkeypatch.setattr(agy.ACCOUNT, "run", lambda *_args, **_more: (True, text))
 
     found = agy.read_windows()
 
@@ -530,7 +531,3 @@ def test_each_agent_has_its_own_files_and_settings(addon, client):
     assert saved.status == 200
     assert client.get(f"/settings{AGY}").json["path"] == str(addon.agent_antigravity.SETTINGS_PATH)
     addon.agent_antigravity.SETTINGS_PATH.unlink()
-
-
-def test_both_agents_read_one_folder_of_skills(addon):
-    assert (addon.HOME / ".claude" / "skills").resolve() == addon.SKILLS_DIR.resolve()

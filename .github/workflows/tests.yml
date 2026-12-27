@@ -30,7 +30,7 @@ jobs:
       # The whole of the server, or the run fails: a line nothing exercises is a line
       # nobody has ever seen work.
       - name: tests
-        run: python -m pytest tests -q --cov=api --cov=common --cov=agent_claude --cov=agent_antigravity --cov-report=term-missing --cov-fail-under=100
+        run: python -m pytest tests -q --cov=api --cov=common --cov=agents --cov=agent_claude --cov=agent_antigravity --cov-report=term-missing --cov-fail-under=100
 
   interface:
     name: interface
@@ -55,7 +55,7 @@ jobs:
       # shellcheck comes with the runner. These two scripts start the add-on and open
       # its terminal; a typo in either is a container that will not boot.
       - name: shellcheck
-        run: shellcheck ai-agent/run.sh ai-agent/shell.sh
+        run: shellcheck ai-agent/run.sh ai-agent/shell.sh tools/check-isolation.sh
 
   image:
     name: image
@@ -74,6 +74,10 @@ jobs:
       # works, which is the half that breaks.
       - name: build
         run: docker build --pull -t ai-agent-addon:ci ai-agent
+      # As each agent's user, in the built image: the other's files, the tokens, the API and
+      # the terminals must all stay shut.
+      - name: isolation
+        run: tools/check-isolation.sh ai-agent-addon:ci
 
   addon:
     name: addon

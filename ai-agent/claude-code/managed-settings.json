@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "deny": [
+      "Read(//data/home-antigravity/**)",
+      "Edit(//data/home-antigravity/**)",
+      "Read(//data/options.json)",
+      "Edit(//data/options.json)"
+    ]
+  }
+}

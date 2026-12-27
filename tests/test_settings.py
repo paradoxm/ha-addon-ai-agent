@@ -81,7 +81,7 @@ def test_an_empty_permissions_section_is_accepted(client):
 def synced(addon):
     """An organisation's plugins, the way the CLI lays them out — one directory carrying a
     generation suffix its plugin's id does not have."""
-    root = addon.HOME / ".claude" / "plugins" / "synced" / "org_account"
+    root = addon.agent_claude.HOME / ".claude" / "plugins" / "synced" / "org_account"
     root.mkdir(parents=True)
     (root / "figma~g2").mkdir()
     (root / "manifest.json").write_text(

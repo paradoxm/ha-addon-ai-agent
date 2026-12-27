@@ -37,7 +37,6 @@ API_TOKEN = "tests-token-tests-token"
 JOB_TIMEOUT_MINUTES = 5
 
 DATA_DIR = Path(tempfile.mkdtemp(prefix="addon-tests-"))
-(DATA_DIR / "home" / ".claude").mkdir(parents=True)
 (DATA_DIR / "options.json").write_text(
     json.dumps(
         {
@@ -67,7 +66,13 @@ os.environ["PATH"] = f"{STUB_BIN_DIR}{os.pathsep}{os.environ['PATH']}"
 os.environ["ADDON_DATA"] = str(DATA_DIR)
 
 sys.path.insert(0, str(ADDON_DIR))
-import api  # noqa: E402  the environment above has to be in place first
+import agent_antigravity  # noqa: E402  the environment above has to be in place first
+import agent_claude  # noqa: E402
+import api  # noqa: E402
+
+# api.py knows its agents only through the interface; a test may look behind it.
+api.agent_claude = agent_claude  # type: ignore[attr-defined]
+api.agent_antigravity = agent_antigravity  # type: ignore[attr-defined]
 
 
 class Response:
@@ -162,9 +167,7 @@ def addon():
     a slot for it, so the second sits idle until a test raises MAX_PARALLEL — and then
     there is somebody there to run the second turn.
     """
-    api.link_skills()
-    api.JOBS_DIR.mkdir(parents=True, exist_ok=True)
-    api.CHAT_DIR.mkdir(parents=True, exist_ok=True)
+    api.prepare()
     for _ in range(2):
         threading.Thread(target=api.worker, daemon=True).start()
     return api
@@ -204,8 +207,8 @@ def transcripts_dir(addon) -> Path:
     Created here rather than waited for, so a test about the history list does not
     depend on another test having held a conversation first.
     """
-    slug = re.sub(r"[^A-Za-z0-9]", "-", str(addon.CHAT_DIR))
-    directory = addon.HOME / ".claude" / "projects" / slug
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(addon.agent_claude.CHAT_DIR))
+    directory = addon.agent_claude.HOME / ".claude" / "projects" / slug
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -226,20 +229,20 @@ def stub_behaviour(addon):
     directly spawned stub reads.
     """
     original = {}
+    environments = [os.environ, *(agent.ACCOUNT.env for agent in addon.AGENTS.values())]
 
     def set_variable(name: str, value: str) -> None:
-        original.setdefault(name, (os.environ.get(name), addon.CLI_ENV.get(name)))
-        os.environ[name] = value
-        addon.CLI_ENV[name] = value
+        for target in environments:
+            original.setdefault((id(target), name), (target, target.get(name)))
+            target[name] = value
 
     yield set_variable
 
-    for name, (process_value, snapshot_value) in original.items():
-        for target, value in ((os.environ, process_value), (addon.CLI_ENV, snapshot_value)):
-            if value is None:
-                target.pop(name, None)
-            else:
-                target[name] = value
+    for (_, name), (target, value) in original.items():
+        if value is None:
+            target.pop(name, None)
+        else:
+            target[name] = value
 
 
 @pytest.fixture(scope="session", autouse=True)

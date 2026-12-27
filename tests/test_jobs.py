@@ -173,15 +173,14 @@ def test_the_job_list_is_newest_first(client):
 def test_a_directory_without_a_readable_job_file_is_skipped_rather_than_breaking_the_list(
     addon, client
 ):
-    (addon.JOBS_DIR / "brokenjob01").mkdir()
-    (addon.JOBS_DIR / "brokenjob02").mkdir()
-    (addon.JOBS_DIR / "brokenjob02" / "job.json").write_text("{ truncated")
+    broken = addon.record_path("brokenjob02")
+    broken.write_text("{ truncated")
 
     answer = client.get("/jobs")
 
     assert answer.status == 200
+    broken.unlink()
     listed = [job["id"] for job in answer.json["jobs"]]
-    assert "brokenjob01" not in listed
     assert "brokenjob02" not in listed
 
 
@@ -357,15 +356,23 @@ def test_an_ordinary_turn_keeps_everything_it_had(addon, client, monkeypatch):
     assert not any(arg.startswith("--system-prompt") for arg in argv[0])
 
 
-def test_a_system_prompt_is_passed_as_one_argument_whatever_it_begins_with(
-    addon, client, monkeypatch
-):
+def test_a_system_prompt_stays_off_the_command_line(addon, client, monkeypatch):
+    """Any user of the machine can read a command line, the other agent's included."""
     argv = spawned_argv(addon, monkeypatch)
+    written = []
+    original = addon.agent_claude.after_turn
 
-    job = create_job(client, "hi", system_prompt="--verbose is not a flag here", start=True)
+    def look_first(job, workdir):
+        written.append(addon.agent_claude.prompt_file(job).read_text())
+        original(job, workdir)
+
+    monkeypatch.setattr(addon.agent_claude, "after_turn", look_first)
+    job = create_job(client, "hi", system_prompt="speak briefly", start=True)
     wait_for_status(client, job["id"], "done")
 
-    assert "--system-prompt=--verbose is not a flag here" in argv[0]
+    path = addon.agent_claude.prompt_file(job)
+    assert argv[0][argv[0].index("--system-prompt-file") + 1] == str(path)
+    assert written == ["speak briefly"] and not path.exists()
 
 
 @pytest.mark.parametrize(
@@ -507,7 +514,7 @@ def test_a_tool_call_is_summarised_by_what_it_was_pointed_at(addon, arguments, e
 def test_the_job_record_on_disk_is_json_a_caller_could_read(addon, client):
     job = create_job(client, "written to disk")
 
-    stored = json.loads((addon.JOBS_DIR / job["id"] / "job.json").read_text())
+    stored = json.loads(addon.record_path(job["id"]).read_text())
 
     assert stored["prompt"] == "written to disk"
     assert stored["created_at"].endswith("+00:00")

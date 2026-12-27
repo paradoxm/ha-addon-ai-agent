@@ -13,7 +13,10 @@ not touch: the two add-ons can be installed side by side.
   one for Antigravity.
 - **The API takes `agent`**, `claude` or `antigravity`; without it `default_agent` answers.
 - **Both sign-ins are kept alive** while nobody uses them.
-- **Skills are shared** by the two.
+- **The two are kept apart**: each runs as its own Unix user, terminal included, and cannot
+  open the other's files, processes or terminal, the add-on's options or its API.
+- **A skill is installed for both** at once, each with its own copy.
+- **A job says what it was `refused`**, even when it ended well.
 - The image is Debian rather than Alpine: Antigravity's CLI needs glibc.
 
 Coming from the Claude Code add-on: `/health` returns `version` instead of

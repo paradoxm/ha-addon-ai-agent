@@ -7,25 +7,25 @@ other add-on needs filesystem access:
 
     /data/home/.agents/skills/<name>/   skills, uploaded as .tar.gz, shared by both
     /data/jobs/<id>/in/                 files uploaded for a job
-    /data/jobs/<id>/job.json            job state
+    /data/job-records/<id>.json            job state
     /data/jobs/<id>/stream.jsonl        the CLI's streaming output, written as it
                                         runs so a reply can be read in progress
     /data/jobs/<id>/agent.log           stderr
     /data/update-<agent>.json           progress of an agent's last update
 
-HOME points at /data/home, which is where both CLIs keep their sign-in, settings and
-conversations. What differs between them lives in agent_claude.py and
-agent_antigravity.py, which define the same names; everything here works with either.
+Each agent has a Unix user of its own and a home under /data, home-<agent>, where its CLI
+keeps the sign-in, settings, skills and conversations; see Account in common.py. The agents
+are known only to agents.py: everything here works with whichever it is given.
 
 Turns of both agents run side by side. An update replaces the very binary a turn is
 executing, so it waits for that agent's turns and holds back new ones — the other agent
 carries on.
 
-SECURITY NOTE. A job prompt and an installed skill both run as root in this
-container with commands pre-approved and unrestricted outbound network. They can read both
-agents' credentials and /data/options.json. The list of allowed tools is a convenience,
-not a boundary: only install skills and accept job inputs you would
-run on your own machine.
+SECURITY NOTE. A job prompt and an installed skill run with commands pre-approved and
+unrestricted outbound network. As the agent's user they cannot open the other agent's files,
+/data/options.json or this API without its token — but they can read their own agent's
+credentials. The list of allowed tools is a convenience, not a boundary: only install skills
+and accept job inputs you would run on your own machine.
 """
 
 import contextlib
@@ -45,27 +45,25 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-import agent_antigravity
-import agent_claude
+from agents import AGENTS
 from common import (
-    CHAT_DIR,
-    CLI_ENV,
     DATA,
-    HOME,
+    INTERNAL_TOKEN,
     JOBS_DIR,
     MAX_ERROR_CHARS,
     MAX_RESULT_CHARS,
     OPTIONS,
+    OPTIONS_PATH,
+    RECORDS_DIR,
     SAFE_MODEL,
     SAFE_NAME,
     SESSION_ID,
     SETTINGS_LOCK,
-    SKILLS_DIR,
     USAGE_TTL_SEC,
+    Account,
     ApiError,
     addon_timezone,
     is_newer,
@@ -78,8 +76,6 @@ from common import (
     write_text_atomic,
 )
 
-# The names a caller uses for them, and the order the console offers them in.
-AGENTS: dict[str, ModuleType] = {"claude": agent_claude, "antigravity": agent_antigravity}
 PORT = 7682
 # Polled before each run by anything driving the API, and it changes slowly.
 
@@ -88,9 +84,6 @@ PORT = 7682
 # binary and reaches the network.
 CHECK_INTERVAL_SEC = 24 * 3600
 INSTALL_RETRY_SEC = 5 * 60
-# Slash commands the chat is allowed to send. `/compact` and `/rename <title>`
-# both work in -p mode; the value form needs Claude Code 2.1.205+.
-CHAT_COMMANDS = ("compact", "rename")
 
 MAX_UPLOAD = 256 * 1024 * 1024
 # The compressed cap says nothing about what a tar expands to: zero-fill gzips at
@@ -104,9 +97,13 @@ MAX_SYSTEM_PROMPT_CHARS = 20_000
 JOBS_KEPT = 50
 CHAT_KEPT = 500
 
-INTERNAL_FILES = {"job.json", "stream.jsonl"}
+INTERNAL_FILES = {"stream.jsonl"}
 TERMINAL_STATUSES = {"done", "failed", "interrupted"}
-API_TOKEN = str(OPTIONS.get("api_token") or "")
+# Asked for always, on localhost too: the agents run their commands on this very machine, and
+# a door that is open to it is open to each of them. With no token in the options the API
+# stays off the network, and nginx is given one that lives as long as the container does.
+ON_THE_NETWORK = bool(OPTIONS.get("api_token"))
+API_TOKEN = str(OPTIONS.get("api_token") or INTERNAL_TOKEN)
 TIMEOUT_SEC = int(OPTIONS.get("timeout_minutes") or 90) * 60
 AUTO_UPDATE = bool(OPTIONS.get("auto_update", True))
 # How many turns may run at once. The CLI shares one sign-in between any number of its
@@ -127,7 +124,7 @@ GUARD_LIMITS = bool(OPTIONS.get("guard_limits", True))
 CHAT_STATE_PATH = DATA / "chat.json"
 # Whose work it is when a request does not say. A caller written for the Claude Code add-on
 # names nobody, so this starts as Claude and the console's own choice does not change it.
-DEFAULT_AGENT = str(OPTIONS.get("default_agent") or "claude")
+DEFAULT_AGENT = str(OPTIONS.get("default_agent") or next(iter(AGENTS)))
 
 # A textarea is not a file editor. ~/.claude.json grows with every folder Claude Code
 # has been run in, and past a couple of megabytes the terminal is the right tool.
@@ -292,6 +289,11 @@ def editable_file(agent: str, key: str) -> dict:
 def read_editable(agent: str, key: str) -> dict:
     entry = editable_file(agent, key)
     path = entry["path"]
+    with AGENTS[agent].ACCOUNT.acting():
+        return _read_editable(entry, path, key)
+
+
+def _read_editable(entry: dict, path: Path, key: str) -> dict:
     try:
         size = path.stat().st_size
     except OSError:
@@ -323,14 +325,16 @@ def write_editable(agent: str, key: str, text: str) -> dict:
         )
 
     path = entry["path"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(path, text)
+    with AGENTS[agent].ACCOUNT.acting():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(path, text)
     print(f"[api] wrote {path}", flush=True)
     return {"key": key, "path": str(path), "bytes": len(text.encode())}
 
 
 def read_settings(agent: str) -> dict:
-    return read_json(AGENTS[agent].SETTINGS_PATH, {}) or {}
+    with AGENTS[agent].ACCOUNT.acting():
+        return read_json(AGENTS[agent].SETTINGS_PATH, {}) or {}
 
 
 def write_settings(agent: str, text: str) -> dict:
@@ -363,7 +367,7 @@ def write_settings(agent: str, text: str) -> dict:
         raise ApiError(400, "'env' must be an object")
 
     path = AGENTS[agent].SETTINGS_PATH
-    with SETTINGS_LOCK:
+    with SETTINGS_LOCK, AGENTS[agent].ACCOUNT.acting():
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json(path, data)
     print("[api] settings saved", flush=True)
@@ -445,7 +449,7 @@ class Turn:
     they are stopped.
     """
 
-    def __init__(self, agent: str = "claude") -> None:
+    def __init__(self, agent: str = DEFAULT_AGENT) -> None:
         self.agent = agent
         self.proc: subprocess.Popen | None = None
         self.paused_at: float | None = None
@@ -465,9 +469,9 @@ CANCELLED: set = set()
 
 
 def agent_of(job: dict) -> str:
-    """Whose job it is. One without a name was made before there was a choice."""
+    """Whose job it is."""
     name = job.get("agent")
-    return name if name in AGENTS else "claude"
+    return name if name in AGENTS else DEFAULT_AGENT
 
 
 def lane_of(job: dict) -> str:
@@ -511,17 +515,29 @@ def job_dir(job_id: str) -> Path:
     return JOBS_DIR / safe_name(job_id)
 
 
+def record_path(job_id: str) -> Path:
+    return RECORDS_DIR / f"{safe_name(job_id)}.json"
+
+
+def account_of(job: dict) -> Account:
+    return AGENTS[agent_of(job)].ACCOUNT
+
+
+def drop_job(job_id: str) -> None:
+    # rmtree does not follow links, so nothing outside the folder is at risk.
+    shutil.rmtree(job_dir(job_id), ignore_errors=True)
+    record_path(job_id).unlink(missing_ok=True)
+
+
 def read_job(job_id: str) -> dict:
-    job = read_json(job_dir(job_id) / "job.json")
+    job = read_json(record_path(job_id))
     if job is None:
         raise ApiError(404, f"no such job: {job_id}")
     return job
 
 
 def write_job(job: dict) -> None:
-    # safe_name on the way out too: the run's cwd *is* the job directory and the
-    # CLI may write, so job.json is attacker-writable from inside a job.
-    write_json(JOBS_DIR / safe_name(job["id"]) / "job.json", job)
+    write_json(record_path(job["id"]), job)
 
 
 def update_job(job_id: str, **fields) -> dict:
@@ -547,16 +563,12 @@ def update_job(job_id: str, **fields) -> dict:
 def list_jobs() -> list:
     """Newest first, skipping anything unreadable.
 
-    A single directory without a parseable job.json used to 404 the whole list,
-    and nothing healed it — including the reconciler.
+    A single unparseable record used to 404 the whole list, and nothing healed it —
+    including the reconciler.
     """
     jobs: list[dict] = []
-    if not JOBS_DIR.is_dir():
-        return jobs
-    for path in JOBS_DIR.iterdir():
-        if not path.is_dir() or not SAFE_NAME.fullmatch(path.name):
-            continue
-        job = read_json(path / "job.json")
+    for path in RECORDS_DIR.glob("*.json"):
+        job = read_json(path)
         if isinstance(job, dict) and job.get("id"):
             jobs.append(job)
     # The id breaks a tie so the order is at least stable if two ever collide.
@@ -577,12 +589,16 @@ def prune_jobs() -> None:
         kept[chat] += 1
         limit = CHAT_KEPT if chat else JOBS_KEPT
         if kept[chat] > limit and job.get("status") in TERMINAL_STATUSES:
-            shutil.rmtree(JOBS_DIR / job["id"], ignore_errors=True)
+            drop_job(job["id"])
 
 
 def list_job_files(job_id: str) -> list:
     """Everything the run produced, excluding uploads and bookkeeping."""
-    base = job_dir(job_id)
+    with account_of(read_job(job_id)).acting():
+        return _list_files(job_dir(job_id))
+
+
+def _list_files(base: Path) -> list:
     files = []
     for path in sorted(base.rglob("*")):
         try:
@@ -645,8 +661,8 @@ def create_job(payload: dict) -> dict:
         raise ApiError(400, f"permission_mode must be one of {', '.join(agent.PERMISSION_MODES)}")
 
     command = payload.get("command")
-    if command is not None and command not in CHAT_COMMANDS:
-        raise ApiError(400, f"command must be one of {', '.join(CHAT_COMMANDS)}")
+    if command is not None and command not in agent.COMMANDS:
+        raise ApiError(400, f"command must be one of {', '.join(agent.COMMANDS)}")
 
     # What to call the conversation this turn creates, applied as soon as the CLI says
     # which conversation that is. Every conversation a skill opens is otherwise listed
@@ -686,12 +702,16 @@ def create_job(payload: dict) -> dict:
     prune_jobs()
 
     job_id = uuid.uuid4().hex[:12]
-    (JOBS_DIR / job_id / "in").mkdir(parents=True)
+    folder = JOBS_DIR / job_id
+    folder.mkdir(parents=True)
+    agent.ACCOUNT.give(folder)
+    with agent.ACCOUNT.acting():
+        (folder / "in").mkdir()
 
     # A prompt is written before the job exists, so a caller that needs to name the
     # job's own directory — "the uploads are in there, put the archive next to them" —
     # has nothing to name it with. These two stand in for it.
-    prompt = prompt.replace("{job_dir}", str(JOBS_DIR / job_id)).replace("{job_id}", job_id)
+    prompt = prompt.replace("{job_dir}", str(folder)).replace("{job_id}", job_id)
 
     job = {
         "id": job_id,
@@ -727,7 +747,7 @@ def create_job(payload: dict) -> dict:
             # The job existed only to be started. Left behind at `created` it would sit in
             # the console's queue for good — nothing prunes a job that never ran, and a
             # caller cannot delete one either.
-            shutil.rmtree(job_dir(job_id), ignore_errors=True)
+            drop_job(job_id)
             raise
     return job
 
@@ -790,22 +810,24 @@ def run_turn(
     direct child, which left subagents running for the rest of the container's life.
     """
     turn = turn or Turn()
+    agent = AGENTS[turn.agent]
+    # Only opened as the agent, not started so: what follows is for the server to do.
+    with agent.ACCOUNT.acting():
+        stderr = open(bookkeeping / "agent.log", "wb")  # noqa: SIM115 - closed just below
+        stream = open(bookkeeping / "stream.jsonl", "wb")  # noqa: SIM115
     with (
-        open(bookkeeping / "agent.log", "wb") as stderr,
-        open(bookkeeping / "stream.jsonl", "wb") as stream,
+        stderr,
+        stream,
     ):
-        # The credentials lock, held only across the spawn, so a renewal of ours that is
-        # under way finishes writing before the CLI reads the file. Once it runs, the CLI
-        # and this add-on keep out of each other's renewals through the CLI's file lock.
-        with agent_claude.CREDENTIALS_LOCK:
+        with agent.SPAWN_LOCK:
             process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
                 argv,
                 cwd=workdir,
-                env=CLI_ENV,
                 stdin=subprocess.PIPE,
                 stdout=stream,
                 stderr=stderr,
                 start_new_session=True,
+                **agent.ACCOUNT.spawn(),
             )
             turn.proc = process
         stdin = process.stdin
@@ -853,9 +875,9 @@ def run_job(job_id: str) -> None:
     job = read_job(job_id)
     # Chat turns all share one directory so that --resume finds the conversation;
     # a one-off job gets its own, which is also where its outputs land.
-    workdir = CHAT_DIR if job.get("chat") else bookkeeping
     name = agent_of(job)
     agent = AGENTS[name]
+    workdir = agent.ACCOUNT.chat_dir if job.get("chat") else bookkeeping
     job["status"] = "running"
     job["started_at"] = now()
     write_job(job)
@@ -926,7 +948,8 @@ def run_job(job_id: str) -> None:
             job["result"] = (agent.stream_text(bookkeeping) or "")[:MAX_RESULT_CHARS] or None
         elif failed:
             job["status"] = "failed"
-            stderr_text = (bookkeeping / "agent.log").read_text(errors="replace").strip()
+            with agent.ACCOUNT.acting():
+                stderr_text = (bookkeeping / "agent.log").read_text(errors="replace").strip()
             job["error"] = (message or stderr_text or "the CLI failed without a message")[
                 -MAX_ERROR_CHARS:
             ]
@@ -935,6 +958,9 @@ def run_job(job_id: str) -> None:
             job["result"] = (message or "")[:MAX_RESULT_CHARS] or None
 
         if isinstance(payload, dict):
+            # What it wanted to do and was not let: a turn can end well and still have done
+            # less than it was asked for.
+            job["refused"] = payload.get("refused") or []
             session = payload.get("session_id")
             if isinstance(session, str) and SESSION_ID.fullmatch(session):
                 # Ordinarily this happened while the turn ran. A turn short enough to
@@ -994,7 +1020,7 @@ def take_next_job() -> tuple[str, str] | None:
     if len(RUNNING) >= MAX_PARALLEL:
         return None
     for job_id in list(PENDING):
-        state = read_json(JOBS_DIR / job_id / "job.json") or {}
+        state = read_json(record_path(job_id)) or {}
         # It may have been stopped, or deleted, while it waited.
         if state.get("status") != "queued":
             PENDING.remove(job_id)
@@ -1530,11 +1556,17 @@ def auto_update_loop(agent: str) -> None:
         time.sleep(INSTALL_RETRY_SEC if missing else CHECK_INTERVAL_SEC)
 
 
-def count_skills() -> int:
+def skill_folders(agent: str) -> list[Path]:
+    root = AGENTS[agent].SKILLS_DIR
+    if not root.is_dir():
+        return []
+    return [p for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith(".")]
+
+
+def count_skills(agent: str) -> int:
     """Cheap: /health used to walk every file of every skill to produce this."""
-    if not SKILLS_DIR.is_dir():
-        return 0
-    return sum(1 for p in SKILLS_DIR.iterdir() if p.is_dir() and not p.name.startswith("."))
+    with AGENTS[agent].ACCOUNT.acting():
+        return len(skill_folders(agent))
 
 
 def frontmatter_field(skill_md: Path, field: str) -> str | None:
@@ -1599,14 +1631,9 @@ def skill_meta(path: Path) -> dict:
     }
 
 
-def list_skills() -> list:
-    if not SKILLS_DIR.is_dir():
-        return []
-    return [
-        skill_meta(path)
-        for path in sorted(SKILLS_DIR.iterdir())
-        if path.is_dir() and not path.name.startswith(".")
-    ]
+def list_skills(agent: str) -> list:
+    with AGENTS[agent].ACCOUNT.acting():
+        return [skill_meta(path) for path in skill_folders(agent)]
 
 
 def check_archive(tar: tarfile.TarFile) -> None:
@@ -1624,7 +1651,17 @@ def check_archive(tar: tarfile.TarFile) -> None:
         raise ApiError(413, "archive expands to more than 512 mb")
 
 
-def install_skill(archive: bytes, name: str | None = None) -> dict:
+def install_skill(archive: bytes, name: str | None, agents: list[str]) -> dict:
+    """Give each of these agents its own copy: neither can open the other's folder."""
+    installed: dict = {}
+    for agent in agents:
+        with AGENTS[agent].ACCOUNT.acting():
+            installed = _install_skill(AGENTS[agent].SKILLS_DIR, archive, name)
+    print(f"[api] installed skill {installed['name']} for {', '.join(agents)}", flush=True)
+    return installed
+
+
+def _install_skill(skills: Path, archive: bytes, name: str | None) -> dict:
     """Unpack a .tar.gz into <skills>/<name>, replacing any previous version.
 
     The name is taken from `name:` in the archive's SKILL.md unless one is given
@@ -1636,7 +1673,7 @@ def install_skill(archive: bytes, name: str | None = None) -> dict:
     if not archive:
         raise ApiError(400, "the request body is empty")
 
-    staging = SKILLS_DIR / ".incoming"
+    staging = skills / ".incoming"
     shutil.rmtree(staging, ignore_errors=True)
     unpacked = staging / "unpacked"
     unpacked.mkdir(parents=True)
@@ -1681,7 +1718,7 @@ def install_skill(archive: bytes, name: str | None = None) -> dict:
             shutil.rmtree(staging, ignore_errors=True)
             raise ApiError(400, f"the name in SKILL.md is not usable: {name!r}") from None
 
-    target = SKILLS_DIR / name
+    target = skills / name
 
     # rmtree does not remove a symlink, and shutil.move would then follow it and
     # write the skill inside whatever it points at.
@@ -1691,26 +1728,32 @@ def install_skill(archive: bytes, name: str | None = None) -> dict:
     shutil.move(str(root), str(target))
     shutil.rmtree(staging, ignore_errors=True)
 
-    print(f"[api] installed skill {name}", flush=True)
     return skill_meta(target)
 
 
-def archive_skill(name: str) -> bytes:
-    """Pack a skill back into a .tar.gz, so it can be kept outside the add-on."""
-    target = SKILLS_DIR / safe_name(name)
+def skill_folder(agent: str, name: str) -> Path:
+    target = AGENTS[agent].SKILLS_DIR / safe_name(name)
     if not target.is_dir():
         raise ApiError(404, f"no such skill: {name}")
+    return target
+
+
+def archive_skill(agent: str, name: str) -> bytes:
+    """Pack a skill back into a .tar.gz, so it can be kept outside the add-on."""
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        tar.add(target, arcname=name)
+    with AGENTS[agent].ACCOUNT.acting(), tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        tar.add(skill_folder(agent, name), arcname=name)
     return buffer.getvalue()
 
 
-def delete_skill(name: str) -> None:
-    target = SKILLS_DIR / safe_name(name)
-    if not target.is_dir():
+def delete_skill(name: str, agents: list[str]) -> None:
+    found = False
+    for agent in agents:
+        with AGENTS[agent].ACCOUNT.acting(), contextlib.suppress(FileNotFoundError):
+            shutil.rmtree(AGENTS[agent].SKILLS_DIR / safe_name(name))
+            found = True
+    if not found:
         raise ApiError(404, f"no such skill: {name}")
-    shutil.rmtree(target)
     print(f"[api] removed skill {name}", flush=True)
 
 
@@ -1757,10 +1800,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _authorised(self) -> bool:
-        # With no token the API binds to localhost only, so the sole way in is
-        # the ingress web UI, which Home Assistant has already authenticated.
-        if not API_TOKEN:
-            return True
         header = self.headers.get("Authorization", "")
         return hmac.compare_digest(header, f"Bearer {API_TOKEN}")
 
@@ -1806,7 +1845,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method: str, parts: list, query: dict):
         # Which agent a question about settings, limits, updates and the like is about.
-        name = agent_named((query.get("agent") or [DEFAULT_AGENT])[0])
+        asked = (query.get("agent") or [None])[0]
+        name = agent_named(asked or DEFAULT_AGENT)
         agent = AGENTS[name]
 
         if parts == ["health"] and method == "GET":
@@ -1943,10 +1983,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "a title is required")
             # Newlines would end the command; the length keeps a title a title.
             title = re.sub(r"\s+", " ", title)[:120]
-            owner = owner_of(session)
-            if owner == "antigravity":
-                # agy has no command for it: the name is the add-on's own to write down.
-                agent_antigravity.set_session_title(session, title)
+            keeper = AGENTS[owner_of(session) or console_agent()]
+            if "rename" not in keeper.COMMANDS:
+                keeper.set_session_title(session, title)
                 return self._send(200, {"session": session, "title": title})
             return self._send(
                 201,
@@ -2009,7 +2048,7 @@ class Handler(BaseHTTPRequestHandler):
                             "key": key,
                             "path": str(entry["path"]),
                             "kind": entry["kind"],
-                            "exists": entry["path"].is_file(),
+                            "exists": agent.ACCOUNT.exists(entry["path"]),
                         }
                         for key, entry in agent.EDITABLE_FILES.items()
                     ]
@@ -2053,28 +2092,28 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "'enabled' must be true or false")
             return self._send(200, agent.set_mcp_enabled(parts[1], payload["enabled"]))
 
+        # A skill is for both unless one is named.
+        everyone = [name] if asked else list(AGENTS)
         if parts == ["skills"]:
             if method == "GET":
-                return self._send(200, {"skills": list_skills()})
+                return self._send(200, {"skills": list_skills(name)})
             if method == "POST":
                 # Optional: without it the name comes from the archive's SKILL.md.
                 skill = (query.get("name") or [None])[0]
-                return self._send(201, install_skill(self._body(), skill))
+                return self._send(201, install_skill(self._body(), skill, everyone))
 
         if len(parts) == 2 and parts[0] == "skills":
             if method == "DELETE":
-                delete_skill(parts[1])
+                delete_skill(parts[1], everyone)
                 return self._send(200, {"deleted": parts[1]})
             if method == "GET":
-                target = SKILLS_DIR / safe_name(parts[1])
-                if not target.is_dir():
-                    raise ApiError(404, f"no such skill: {parts[1]}")
-                return self._send(200, skill_meta(target))
+                with agent.ACCOUNT.acting():
+                    return self._send(200, skill_meta(skill_folder(name, parts[1])))
 
         if len(parts) == 3 and parts[0] == "skills" and parts[2] == "archive" and method == "GET":
             return self._send(
                 200,
-                archive_skill(parts[1]),
+                archive_skill(name, parts[1]),
                 "application/gzip",
                 filename=f"{safe_name(parts[1])}.tar.gz",
             )
@@ -2105,7 +2144,7 @@ class Handler(BaseHTTPRequestHandler):
                     # about to become that. A job that was made and never started owns
                     # nothing, and refusing to delete it left it in the console for good.
                     raise ApiError(409, f"job is {job['status']}; cannot delete it yet")
-                shutil.rmtree(job_dir(parts[1]), ignore_errors=True)
+                drop_job(parts[1])
                 return self._send(200, {"deleted": parts[1]})
 
         if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "start" and method == "POST":
@@ -2117,12 +2156,14 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 if not relative:
                     return self._send(200, {"files": list_job_files(parts[1])})
-                path = safe_subpath(job_dir(parts[1]), relative)
-                if not path.is_file():
-                    raise ApiError(404, f"no such file: {relative}")
+                with account_of(job).acting():
+                    path = safe_subpath(job_dir(parts[1]), relative)
+                    if not path.is_file():
+                        raise ApiError(404, f"no such file: {relative}")
+                    content = path.read_bytes()
                 return self._send(
                     200,
-                    path.read_bytes(),
+                    content,
                     "application/octet-stream",
                     filename=path.name,
                 )
@@ -2131,9 +2172,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(409, f"job is already {job['status']}")
                 if not relative:
                     raise ApiError(400, "a file name is required")
-                path = safe_subpath(job_dir(parts[1]) / "in", relative)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(self._body())
+                content = self._body()
+                with account_of(job).acting():
+                    path = safe_subpath(job_dir(parts[1]) / "in", relative)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(content)
                 return self._send(201, {"path": f"in/{relative}"})
 
         raise ApiError(404, f"no route for {method} /{'/'.join(parts)}")
@@ -2163,7 +2206,7 @@ class Handler(BaseHTTPRequestHandler):
             "updating": update.get("status") == "running",
             "update": update,
             "logged_in": agent.signed_in(),
-            "skills": count_skills(),
+            "skills": count_skills(name),
             "queued": len(PENDING),
             "job_running": bool(turns_running()),
             "job_paused": any(is_paused(job_id) for job_id in turns_running()),
@@ -2183,7 +2226,7 @@ class Handler(BaseHTTPRequestHandler):
             "efforts": list(agent.EFFORTS),
             "permission_modes": list(agent.PERMISSION_MODES),
             "timeout_minutes": TIMEOUT_SEC // 60,
-            "token_required": bool(API_TOKEN),
+            "token_required": ON_THE_NETWORK,
         }
 
     def _version(self, name: str, refresh: bool = False) -> dict:
@@ -2197,7 +2240,7 @@ class Handler(BaseHTTPRequestHandler):
             "channel": agent.UPDATE_CHANNEL,
             "update_available": is_newer(available, installed),
             "auto_update": AUTO_UPDATE,
-            "binary": shutil.which(agent.BINARY, path=CLI_ENV["PATH"]),
+            "binary": agent.ACCOUNT.which(agent.BINARY),
             "last_update": read_update_state(name),
         }
 
@@ -2226,22 +2269,27 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch("DELETE")
 
 
-def link_skills() -> None:
-    """Give Claude Code the shared folder of skills under the name it looks for."""
-    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
-    link = HOME / ".claude" / "skills"
-    link.parent.mkdir(parents=True, exist_ok=True)
-    if not link.is_symlink() and not link.exists():
-        link.symlink_to(SKILLS_DIR)
+def prepare() -> None:
+    """Folders and their owners. The agents may pass through /data but not look around."""
+    if os.geteuid() == 0:
+        DATA.chmod(0o711)
+        OPTIONS_PATH.chmod(0o600)
+    for folder in (RECORDS_DIR, JOBS_DIR):
+        folder.mkdir(parents=True, exist_ok=True)
+    JOBS_DIR.chmod(0o711)
+    for agent in AGENTS.values():
+        agent.ACCOUNT.prepare()
+        agent.prepare()
 
 
 def main() -> None:
-    link_skills()
-    JOBS_DIR.mkdir(parents=True, exist_ok=True)
-    CHAT_DIR.mkdir(parents=True, exist_ok=True)
+    if not API_TOKEN:
+        raise SystemExit("[api] no token: set api_token, or start through run.sh")
+    # What is written here is nobody else's business, whoever writes it.
+    os.umask(0o077)
+    prepare()
     reconcile_interrupted_jobs()
     reconcile_interrupted_updates()
-    agent_claude.keep_synced_plugins_off()
     for _ in range(MAX_PARALLEL):
         threading.Thread(target=worker, daemon=True).start()
     for name in AGENTS:
@@ -2250,7 +2298,7 @@ def main() -> None:
 
     # Without a token there is nothing to authenticate with, so the API is kept
     # off the network and only nginx (the ingress web UI) can reach it.
-    host = "0.0.0.0" if API_TOKEN else "127.0.0.1"  # noqa: S104 - gated on a token
+    host = "0.0.0.0" if ON_THE_NETWORK else "127.0.0.1"  # noqa: S104 - gated on a token
     print(f"[api] listening on {host}:{PORT}", flush=True)
     ThreadingHTTPServer((host, PORT), Handler).serve_forever()
 

@@ -409,7 +409,9 @@ def test_an_answer_the_endpoint_never_used_to_give_does_not_stop_the_work(
 
     monkeypatch.setattr(addon, "GUARD_LIMITS", True)
     monkeypatch.setattr(addon.agent_claude.urllib.request, "urlopen", lambda *a, **k: Nonsense())
-    monkeypatch.setattr(addon.agent_claude, "CREDENTIALS_PATH", addon.HOME / ".credentials.json")
+    monkeypatch.setattr(
+        addon.agent_claude, "CREDENTIALS_PATH", addon.agent_claude.HOME / ".credentials.json"
+    )
     addon.agent_claude.CREDENTIALS_PATH.write_text('{"claudeAiOauth": {"accessToken": "tok"}}')
     addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=None)
 

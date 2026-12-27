@@ -26,7 +26,8 @@ panel_title: AI Agent
 # hundreds — not worth the risk of touching skill data, so it is no longer
 # excluded at all.
 backup_exclude:
-  - home/.local
+  - home-claude/.local
+  - home-antigravity/.local
 ports:
   7682/tcp: null
 ports_description:

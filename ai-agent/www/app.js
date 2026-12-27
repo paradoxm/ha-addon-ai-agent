@@ -232,6 +232,7 @@
         controlsBuilt = false;
         updateRequested = false;
         els.settingsJson.value = "";
+        loadSkills();
         els.limitsBanner.hidden = true;
         loadHealth();
         refreshLimits({ force: true });
@@ -247,6 +248,9 @@
         els.agent.value = agent;
         els.agent.disabled = false;
         $("agent-name").textContent = health.agent_name;
+        for (const link of document.querySelectorAll("[data-terminal]")) {
+            link.href = `terminal/${encodeURIComponent(agent)}/`;
+        }
         $("settings-agent").textContent = `— ${health.agent_name}`;
         $("hint-sign-in").textContent = health.hints.sign_in;
         $("hint-mcp-add").textContent = health.hints.mcp_add;
@@ -1494,7 +1498,7 @@
 
         const download = document.createElement("a");
         download.className = "ghost";
-        download.href = `api/skills/${encodeURIComponent(skill.name)}/archive`;
+        download.href = `api/${mine(`skills/${encodeURIComponent(skill.name)}/archive`)}`;
         download.textContent = "download";
         actions.append(download);
 
@@ -1548,7 +1552,7 @@
 
     async function loadSkills() {
         try {
-            const { skills } = await api("skills");
+            const { skills } = await api(mine("skills"));
             els.list.replaceChildren(...skills.map(skillRow));
             els.listEmpty.hidden = skills.length > 0;
         } catch (error) {
@@ -1991,6 +1995,5 @@
 
     // The conversation says whose it is, and that sets off everything about the agent.
     loadChat();
-    loadSkills();
     scheduleHealth(20000);
 })();

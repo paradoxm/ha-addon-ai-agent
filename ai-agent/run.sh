@@ -19,29 +19,12 @@ if [ -n "${API_TOKEN}" ] && ! printf '%s' "${API_TOKEN}" | grep -qE '^[A-Za-z0-9
     exit 1
 fi
 
-# /data is the add-on's own persistent volume. It survives restarts and add-on
-# updates, so the sign-ins, both CLIs and the installed skills stay put.
-export HOME=/data/home
-mkdir -p "${HOME}/.claude" /data/jobs
-
-# Both CLIs live in ~/.local/bin on the persistent volume; the API downloads whichever
-# is missing.
-export PATH="${HOME}/.local/bin:${PATH}"
-
-# A house's defaults for Claude Code: no artifacts, the terminal acts without asking,
-# small workflows, and a conversation compacted at half the 1M window rather than near
-# its end. Written only once, so later edits to the file are preserved.
-if [ ! -f "${HOME}/.claude/settings.json" ]; then
-    cat > "${HOME}/.claude/settings.json" <<'EOF'
-{
-  "permissions": {
-    "defaultMode": "auto"
-  },
-  "enableArtifact": false,
-  "workflowSizeGuideline": "small",
-  "autoCompactWindow": 500000
-}
-EOF
+# The API and nginx always share a token, whatever the options say: the agents run on this
+# very machine, and an open door on localhost would be open to both of them.
+if [ -z "${API_TOKEN}" ]; then
+    UI_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+else
+    UI_TOKEN="${API_TOKEN}"
 fi
 
 # Ingress traffic arrives from the Supervisor. Its address is resolved rather
@@ -61,13 +44,10 @@ else
     bashio::log.warning "Could not resolve 'supervisor'; assuming 172.30.32.2"
 fi
 
-# Loopback too, so the container's own HEALTHCHECK and any manual curl can reach
-# the UI. Only in-container processes can use it.
-ALLOW="allow 127.0.0.1; ${ALLOW}"
-
 # The web UI talks to the API through nginx, which supplies the token so the
 # browser never holds it.
-sed -e "s|__API_TOKEN__|${API_TOKEN}|" \
+install -m 0600 /dev/null /etc/nginx/nginx.conf
+sed -e "s|__API_TOKEN__|${UI_TOKEN}|" \
     -e "s|__ALLOW__|${ALLOW}|" \
     /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf
 
@@ -85,8 +65,18 @@ else
     bashio::log.info "API token set: the API also listens on port 7682 for other add-ons."
 fi
 
-python3 /api.py &
-ttyd --port 7681 --interface 127.0.0.1 --base-path /terminal --writable /shell.sh &
+ADDON_INTERNAL_TOKEN="${UI_TOKEN}" python3 /api.py &
+
+# A terminal for each agent, as that agent's own user and with none of this environment.
+install -d -m 0750 -o root -g www-data /run/terminals
+for agent in claude antigravity; do
+    ttyd --interface "/run/terminals/${agent}.sock" --socket-owner www-data:www-data \
+        --base-path "/terminal/${agent}" --writable \
+        setpriv --reuid "agent-${agent}" --regid "agent-${agent}" --clear-groups --no-new-privs \
+        env -i TERM=xterm-256color TZ="${TZ:-UTC}" LANG="${LANG:-C.UTF-8}" \
+        USER="agent-${agent}" LOGNAME="agent-${agent}" HOME="/data/home-${agent}" \
+        TMPDIR="/run/agent-${agent}" /shell.sh &
+done
 
 bashio::log.info "Web UI on ingress"
 exec nginx -g 'daemon off;'

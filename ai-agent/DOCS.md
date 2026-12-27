@@ -5,7 +5,8 @@ Antigravity**, with one console for talking to either, a terminal, and an HTTP A
 sending prompts and collecting the results.
 
 Both are always installed and work at the same time. Each has its own sign-in, its own
-conversations, its own allowance and its own updates; skills are shared.
+conversations, its own allowance and its own updates, and runs as its own Unix user: neither
+can open the other's files. See [Security](#security).
 
 Everything lives in the add-on's own `/data` volume. No Home Assistant folder is
 mapped, and nothing else needs filesystem access.
@@ -65,13 +66,13 @@ not depend on the Supervisor, and needs only a `/data` volume holding an
 
 ### Signing in to Claude Code
 
-In **Terminal**, run `claude`, choose your account, open the link it prints on any
+Choose Claude Code at the top of the page, open **Terminal**, run `claude`, choose your account, open the link it prints on any
 machine, and paste the code back. `claude auth status` says whose account it is, and
 `claude auth logout` signs out. Requires a Pro, Max, Team or Enterprise plan.
 
 ### Signing in to Antigravity
 
-In **Terminal**, run `agy login --no-browser`, open the link it prints on any machine,
+Choose Antigravity at the top of the page, open **Terminal**, run `agy login --no-browser`, open the link it prints on any machine,
 sign in with Google, and paste the code back. `agy login --status` says whether it is
 signed in.
 
@@ -80,7 +81,8 @@ signed in.
 A sign-in is needed once: it is kept in `/data`, so it outlives restarts and updates and
 goes into the backups. The add-on keeps both alive while nobody uses them. For Claude Code
 it renews the token itself before it can expire; for Antigravity it runs a request that
-spends no allowance (`agy models`) every three hours, and `agy` renews its own token.
+spends no allowance (`agy models`) every three hours, and `agy` renews its own token. The
+add-on never reads that token: it only ever runs Google's own unmodified program.
 
 ## The console
 
@@ -141,7 +143,7 @@ show:
 - **Permissions** — the agent's settings file, validated as JSON before it is saved:
   `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`.
 - **MCP** — every configured server with a switch. For Claude Code, switching one off
-  runs `claude mcp remove` and keeps the definition in `/data/mcp-off.json`, and switching
+  runs `claude mcp remove` and keeps the definition in the agent's home, and switching
   it on puts it back; Antigravity has its own switch, which is used as it is. The list
   shows the name, the transport and the command or address — never an `env`, a header or a
   URL's query string, which is where keys live. Add a server in the terminal with
@@ -189,9 +191,11 @@ the agents load. Uploading a name that already exists replaces it.
 
 ### How the agents find them
 
-Skills land in `/data/home/.agents/skills/<name>/`, which Antigravity reads as it is;
-`~/.claude/skills`, where Claude Code looks, is a link to the same folder. Each job is a
-fresh CLI process, so a newly uploaded skill is picked up by the next run.
+An uploaded skill goes to both agents, each with a copy of its own, because neither can open
+the other's folder: `~/.claude/skills/<name>/` for Claude Code and `~/.agents/skills/<name>/`
+for Antigravity. The list shows the agent on show; deleting removes both copies. Over the API,
+`?agent=` limits any of this to one agent. Each job is a fresh CLI process, so a newly uploaded
+skill is picked up by the next run.
 
 ### Will an add-on update wipe them?
 
@@ -211,7 +215,7 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 | `claude_permission_mode` | `manual` | What it may do unasked: `manual`, `plan`, `acceptEdits`, `auto`, `dontAsk`. `bypassPermissions` is deliberately not offered. |
 | `antigravity_model` | `default` | A name from `agy models`, or `default` for its own choice. |
 | `antigravity_effort` | `medium` | The same five levels. |
-| `antigravity_permission_mode` | `accept-edits` | `accept-edits` writes files and runs commands in the container without asking, `default` refuses what it would have asked about, `plan` only plans. |
+| `antigravity_permission_mode` | `accept-edits` | `accept-edits`, `default` or `plan`. See below. |
 | `api_token` | empty | Required before the API accepts traffic from the network. See below. |
 | `timeout_minutes` | `90` | A run past this is killed and the job marked failed. |
 | `synced_plugins` | `false` | Claude Code only. Plugins claude.ai syncs to the account stay disabled unless switched on by hand with `claude plugin enable <name>@synced`. `true` leaves them as they come. |
@@ -226,6 +230,13 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 The model, effort and permission mode are **defaults**, not limits: the console
 and the API both override them per message. A value outside the documented set is
 refused with `400` rather than passed to the CLI to fail there.
+
+**What runs without asking.** Nobody is there to answer a question, so whatever an agent would
+ask about is refused. Both agents may therefore always run commands and read and write files —
+as their own unprivileged user, inside this container — and everything else, such as an MCP
+tool, needs a rule in **Settings → Permissions**. A job whose turn was refused something says so
+in `refused`. Neither agent can be told to skip its permission checks here. To take commands
+away from a job, name its `tools`, or send `lean`.
 
 A mode your plan does not include fails when it is used, and the failure is
 reported on that turn. The add-on cannot grey it out in advance: what the CLI
@@ -270,7 +281,7 @@ masthead, so it is not something you have to go looking for. With `auto_update` 
 the add-on also checks at start and once a day and installs the newest release on
 the chosen channel, each agent on its own.
 
-Both CLIs live in `~/.local/bin` — inside `/data`, so **an update outlives a restart**.
+Each CLI lives in its agent's `~/.local/bin` — inside `/data`, so **an update outlives a restart**.
 Claude Code updates with `claude install <channel>`; Antigravity's build is downloaded from
 Google's release manifest and checked against its SHA-512 before it replaces the old one.
 `GET /version` gives the resolved path in `binary`.
@@ -289,9 +300,9 @@ out from under a run; the other is not held up. The automatic check simply tries
 
 ### Reaching the API from another add-on
 
-With `api_token` empty the API binds to localhost only. The web UI still works —
-nginx reaches it internally and supplies the token, so the browser never holds
-one — but nothing outside the container can connect.
+With `api_token` empty the API binds to localhost only, under a token made up at every start
+that only nginx knows. The web UI works, the browser never holds a token, and nothing outside
+the container can connect.
 
 To let another add-on call it:
 
@@ -319,10 +330,14 @@ with `411` rather than silently arriving empty.
 
 **Choosing the agent.** `POST /jobs` and `POST /chat` take `"agent": "claude"` or
 `"antigravity"` in the body; `/health`, `/version`, `/update`, `/settings`, `/files`,
-`/mcp` and `/usage` take `?agent=`. Without it a job that `resume`s a conversation goes to
+`/mcp`, `/usage` and `/skills` take `?agent=`. Without it a job that `resume`s a conversation goes to
 the agent the conversation belongs to, the console's own messages go to the agent on show,
 and everything else goes to `default_agent`. Naming one agent and resuming the other's
 conversation is refused with `409`. A job reports its `agent` back.
+
+A caller need not know which agent it gets: requests, statuses, results and errors have the
+same shape for both. Where they really differ — models, efforts, modes, windows of the plan —
+`GET /health` lists what the agent has, and anything else is refused with `400`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -338,10 +353,10 @@ conversation is refused with `409`. A job reports its `agent` back.
 | `PUT` | `/files/<key>` | Replace it. The body is the raw file; `config` is checked as JSON and refused while a job runs |
 | `GET` | `/mcp` | Configured MCP servers: name, scope, transport, command, and whether it is on |
 | `POST` | `/mcp/<name>` | `{"enabled": true\|false}` — moves the server between the CLI's config and the add-on's store |
-| `GET` | `/skills` | Installed skills with metadata |
+| `GET` | `/skills` | An agent's installed skills with metadata |
 | `POST` | `/skills?name=<name>` | Install or replace; body is the `.tar.gz`. `name` is optional — without it the name comes from `SKILL.md` |
 | `GET` | `/skills/<name>/archive` | Download the skill as `.tar.gz` |
-| `DELETE` | `/skills/<name>` | Remove a skill |
+| `DELETE` | `/skills/<name>` | Remove a skill from both agents, or from `?agent=` |
 | `GET` | `/chat` | The conversation: its id and name, the transcript, the queue, a failed turn, notices, context left |
 | `POST` | `/chat` | Send a message. Same body as a job, started at once |
 | `GET` | `/chat/sessions` | Every conversation on disk, and which one is current |
@@ -519,17 +534,28 @@ add-on's own bookkeeping.
 
 ## Security
 
-**Treat an installed skill and a job input as code you are choosing to run.** A
-job runs as root in this container with commands pre-approved and unrestricted
-outbound network, and `/data` holds the OAuth credentials of both
-accounts (under `/data/home/.claude` and `/data/home/.gemini`) and your `api_token`
-(`/data/options.json`). A malicious skill, or a prompt-injecting document handed in
-as a job input, can read those and send them anywhere. Permission modes and
-allowed tools shape what an agent does by default; they are **not a
-security boundary**.
+**The agents are kept apart by Unix users.** Each one, with its terminal and everything it
+starts, runs as an unprivileged user of its own — `agent-claude` and `agent-antigravity` — with
+its own home (`/data/home-claude`, `/data/home-antigravity`), temporary folder and job folders,
+all closed to everybody else. Neither can read the other's files, conversations or sign-in, look
+into or stop the other's processes, open the other's terminal, read the add-on's options, or use
+this API: it asks for its token on localhost too. Each agent's own rules also tell it to leave
+the other alone, but the rules are not what enforces it. `tools/check-isolation.sh` in the
+repository tries all of this in a built image.
 
-The terminal is an unauthenticated root shell, reachable only through Home
-Assistant ingress, which is restricted to the Supervisor's address. The API is off
+What that does not cover:
+
+- **It is one container.** Both agents share a kernel, a network and an address. Two separate
+  containers would be a stronger wall, and Home Assistant gives an add-on one.
+- **An agent can read its own credentials**, and so can a skill or a document that talks it into
+  doing so. It has unrestricted outbound network. **Treat an installed skill and a job input as
+  code you are choosing to run.** Permission modes and allowed tools shape what an agent does by
+  default; they are **not a security boundary**.
+- **Command lines are visible to every user of a container.** The add-on keeps prompts off them.
+  Switching an MCP server of Claude Code back on passes its definition, secrets included, on a
+  command line for a moment.
+
+The terminals ask for no password and are reachable only through Home Assistant ingress, which is restricted to the Supervisor's address. The API is off
 the network entirely until `api_token` is set, and the token must be at least 16
 characters from `A-Z a-z 0-9 . _ ~ -` — other characters are rejected at startup
 rather than silently mangled.
@@ -545,7 +571,7 @@ accounts to people you would not trust with the box.
 Backups include `/data`, so the account credentials end up inside them in the
 clear unless the backup itself is password-protected. **Skills are backed up whole**
 — every file you uploaded, so if a skill carries reference material, that material
-is in the backup too. The single exclusion is `home/.local`, the CLIs' own copies,
+is in the backup too. The only exclusion is each home's `.local`, the CLIs' own copies,
 which are downloaded again after a restore.
 
 ## Things worth knowing

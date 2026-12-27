@@ -106,7 +106,7 @@ def test_a_post_with_no_body_at_all_is_treated_as_an_empty_object(client):
 def test_an_unexpected_failure_answers_500_rather_than_dropping_the_connection(
     addon, client, monkeypatch
 ):
-    def explode():
+    def explode(_agent):
         raise RuntimeError("the disk went away")
 
     monkeypatch.setattr(addon, "list_skills", explode)
@@ -132,7 +132,7 @@ def test_health_reports_the_choices_the_selectors_have_to_offer(addon, client):
 
 
 def test_health_reports_that_nobody_has_signed_in_yet(addon, client):
-    credentials = addon.HOME / ".claude" / ".credentials.json"
+    credentials = addon.agent_claude.HOME / ".claude" / ".credentials.json"
     assert not credentials.exists()
 
     health = client.get("/health").json
@@ -141,7 +141,7 @@ def test_health_reports_that_nobody_has_signed_in_yet(addon, client):
 
 
 def test_health_reports_a_sign_in_once_the_credentials_are_there(addon, client):
-    credentials = addon.HOME / ".claude" / ".credentials.json"
+    credentials = addon.agent_claude.HOME / ".claude" / ".credentials.json"
     credentials.write_text("{}")
     try:
         health = client.get("/health").json

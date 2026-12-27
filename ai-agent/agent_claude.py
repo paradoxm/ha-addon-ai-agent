@@ -20,10 +20,6 @@ from typing import Any
 
 from common import (
     ACTIVITY_KEPT,
-    CHAT_DIR,
-    CLI_ENV,
-    DATA,
-    HOME,
     MAX_ERROR_CHARS,
     MAX_NOTICE_CHARS,
     MAX_RESULT_CHARS,
@@ -35,18 +31,24 @@ from common import (
     SESSION_ID,
     SETTINGS_LOCK,
     USAGE_TTL_SEC,
+    Account,
     ApiError,
     cached_version,
     mcp_summary,
     mcp_transport,
     read_json,
-    run_command,
     safe_name,
     tool_target,
     write_json,
 )
 
 NAME = "Claude Code"
+ACCOUNT = Account("claude")
+HOME = ACCOUNT.home
+CHAT_DIR = ACCOUNT.chat_dir
+SKILLS_DIR = HOME / ".claude" / "skills"
+# Slash commands of its own that work without a terminal; the value form needs 2.1.205+.
+COMMANDS = ("compact", "rename")
 # What the console tells a person to type, and what it calls this agent's memory file.
 HINTS = {"sign_in": "claude", "mcp_add": "claude mcp add", "memory": "CLAUDE.md"}
 
@@ -84,6 +86,10 @@ TOKEN_MARGIN_SEC = 5 * 60
 # rather than renewed. This one keeps the add-on's own threads to one renewal at a time;
 # the CLI is kept out by the file lock below, which is the one it takes itself.
 CREDENTIALS_LOCK = threading.Lock()
+# Held only across the start of a turn, so a renewal of ours that is under way finishes
+# writing before the CLI reads the file. Once it runs, the two keep out of each other's
+# renewals through the CLI's file lock.
+SPAWN_LOCK = CREDENTIALS_LOCK
 # What the CLI holds while it renews: a directory made with mkdir, which either succeeds
 # or finds somebody else there — proper-lockfile's scheme, and a second, older one next to
 # `~/.claude` itself. Both are taken, because the CLI takes both. A holder refreshes the
@@ -131,7 +137,7 @@ PROJECT_MCP_PATH = CHAT_DIR / ".mcp.json"
 # Ours, and the reason a switch is a switch: a server turned off is lifted out of the
 # CLI's config and kept here whole, so turning it back on restores it as it was
 # rather than asking for the command and the secrets again.
-MCP_OFF_PATH = DATA / "mcp-off.json"
+MCP_OFF_PATH = HOME / ".ai-agent-mcp-off.json"
 MCP_PATHS = (CLI_CONFIG_PATH, PROJECT_MCP_PATH)
 MCP_SCOPES = ("user", "local", "project")
 
@@ -669,6 +675,9 @@ def stream_result(bookkeeping: Path) -> dict | None:
                     found = record
     except OSError:
         return None
+    if found is not None:
+        denials = found.get("permission_denials") or []
+        found["refused"] = sorted({str(denial.get("tool_name")) for denial in denials})
     return found
 
 
@@ -761,7 +770,7 @@ INSTALLED_CACHE: dict[str, Any] = {"version": None, "checked_at": float("-inf")}
 
 def installed_version(force: bool = False) -> str | None:
     """The version on PATH, or None before the first install."""
-    return cached_version(BINARY, INSTALLED_CACHE, force)
+    return cached_version(ACCOUNT, BINARY, INSTALLED_CACHE, force)
 
 
 def usage_window(payload, key: str) -> dict | None:
@@ -973,7 +982,7 @@ def run_cli(argv: list, timeout: int = 300, cwd: Path | None = None) -> tuple:
     `cwd` matters for the mcp commands: the CLI resolves the local and project scopes
     against the directory it is run in.
     """
-    return run_command([BINARY, *argv], timeout, cwd)
+    return ACCOUNT.run([BINARY, *argv], timeout, cwd)
 
 
 def installed_plugins() -> list:
@@ -1138,6 +1147,28 @@ def signed_in() -> bool:
     return CREDENTIALS_PATH.is_file()
 
 
+def prepare() -> None:
+    """First-start defaults: no artifacts, the terminal acts without asking, small workflows,
+    and a conversation compacted at half the 1M window rather than near its end. Written
+    once, so later edits to the file are preserved."""
+    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+    if not SETTINGS_PATH.exists():
+        write_json(
+            SETTINGS_PATH,
+            {
+                "permissions": {"defaultMode": "auto"},
+                "enableArtifact": False,
+                "workflowSizeGuideline": "small",
+                "autoCompactWindow": 500000,
+            },
+        )
+    keep_synced_plugins_off()
+
+
+def prompt_file(job: dict) -> Path:
+    return ACCOUNT.tmp / f"prompt-{safe_name(job['id'])}.md"
+
+
 def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     """The command line of one turn, and what goes to its stdin."""
     # A settings file that cannot be written is not a reason to refuse the turn.
@@ -1173,8 +1204,11 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
         # server but the ones named on the command line — of which there are none.
         argv += ["--disable-slash-commands", "--strict-mcp-config"]
     if job.get("system_prompt"):
-        # One argument with `=`, so a prompt that begins with `--` is not read as a flag.
-        argv.append(f"--system-prompt={job['system_prompt']}")
+        # From a file, because a command line can be read by every user of the machine, the
+        # other agent's included.
+        path = prompt_file(job)
+        path.write_text(job["system_prompt"])
+        argv += ["--system-prompt-file", str(path)]
     if resume:
         # Without --fork-session this keeps the same session id, so a conversation
         # stays one conversation however many turns it runs to.
@@ -1189,7 +1223,7 @@ def check_job(job: dict) -> None:
 
 
 def after_turn(job: dict, workdir: Path) -> None:
-    """Nothing to clear away: a Claude turn leaves no files of the add-on's behind."""
+    prompt_file(job).unlink(missing_ok=True)
 
 
 def has_session(session: str) -> bool:
@@ -1259,9 +1293,9 @@ def install(target: str) -> subprocess.CompletedProcess:
                 capture_output=True,
                 text=True,
                 timeout=900,
-                env=CLI_ENV,
                 check=False,
+                **ACCOUNT.spawn(),
             )
     return subprocess.run(  # noqa: S603 - target gated by UPDATE_TARGET
-        argv, capture_output=True, text=True, timeout=900, env=CLI_ENV, check=False
+        argv, capture_output=True, text=True, timeout=900, check=False, **ACCOUNT.spawn()
     )

@@ -3,31 +3,32 @@
 An agent module imports from here and never from api.py, so the dependency runs one way.
 """
 
+import contextlib
+import ctypes
 import json
 import os
+import pwd
 import re
+import shutil
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 DATA = Path(os.environ.get("ADDON_DATA", "/data"))
 OPTIONS_PATH = DATA / "options.json"
-HOME = DATA / "home"
-# Both CLIs install here, on the persistent volume, so an update outlives a restart.
-LOCAL_BIN = HOME / ".local" / "bin"
-# One folder for both agents. Antigravity reads ~/.agents/skills by itself but does not
-# follow a link to a folder elsewhere, and Claude Code does — so the real one is here and
-# ~/.claude/skills points at it. See link_skills in api.py.
-SKILLS_DIR = HOME / ".agents" / "skills"
 JOBS_DIR = DATA / "jobs"
-# Every chat turn runs here, in one shared directory, because --resume looks for a
-# session in the current working directory. Per-job directories would mean each
-# message started a fresh conversation.
-CHAT_DIR = DATA / "chat"
+# What is known about each job. Apart from the job's own folder, which belongs to the agent:
+# a record it could write would let it hand its prompt to the other agent.
+RECORDS_DIR = DATA / "job-records"
+# How nginx proves itself when no api_token is set. Taken out of the environment at once, so
+# that nothing started from here inherits it.
+INTERNAL_TOKEN = os.environ.pop("ADDON_INTERNAL_TOKEN", "")
 INSTALLED_TTL_SEC = 60
 
 # `fullmatch`, not `match`: with `$` a trailing newline slips through, which is
@@ -141,22 +142,129 @@ def write_text_atomic(path: Path, text: str) -> None:
 SETTINGS_LOCK = threading.Lock()
 
 
-def _build_env() -> dict:
-    env = dict(os.environ)
-    env["HOME"] = str(HOME)
-    # Antigravity would otherwise replace its own binary in the middle of a turn; the add-on
-    # updates it between turns instead.
-    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
-    env["PATH"] = f"{LOCAL_BIN}:{env.get('PATH', '/usr/bin:/bin')}"
-    # The Supervisor injects this into every add-on. There is no reason for an
-    # LLM-driven Bash tool to be able to call the Supervisor as this add-on.
-    env.pop("SUPERVISOR_TOKEN", None)
-    return env
+LIBC = ctypes.CDLL(None)
+ACCOUNTS: "list[Account]" = []
 
 
-# Built once: the environment does not change after start, and this is read on
-# every health poll.
-CLI_ENV = _build_env()
+class Account:
+    """The Unix user one agent runs as, and everything that is that agent's alone.
+
+    The two agents share a container, so what keeps them out of each other's files is the
+    kernel: each has a user, and a home and a temporary folder only that user may open.
+    Outside the image, in tests and on a desk, there are no such users and nothing changes
+    hands.
+    """
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.home = DATA / f"home-{name}"
+        # Both CLIs install here, on the persistent volume, so an update outlives a restart.
+        self.local_bin = self.home / ".local" / "bin"
+        # Every chat turn runs here, in one directory, because --resume looks for a session
+        # in the current working directory. Per-job directories would mean each message
+        # started a fresh conversation.
+        self.chat_dir = self.home / "chat"
+        # Not under /tmp, where the other agent could have put something in its place.
+        self.tmp = Path("/run") / f"agent-{name}"
+        self.ids: tuple[int, int] | None = None
+        with contextlib.suppress(KeyError):
+            entry = pwd.getpwnam(f"agent-{name}")
+            self.ids = (entry.pw_uid, entry.pw_gid)
+        if self.ids is None:
+            self.tmp = DATA / f"tmp-{name}"
+        # Built once: the environment does not change after start, and this is read on
+        # every health poll.
+        self.env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "USER": f"agent-{name}",
+            "LOGNAME": f"agent-{name}",
+            "TMPDIR": str(self.tmp),
+            "PATH": f"{self.local_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            # Antigravity would otherwise replace its own binary in the middle of a turn;
+            # the add-on updates it between turns instead.
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+        }
+        # The Supervisor injects this into every add-on. There is no reason for an
+        # LLM-driven Bash tool to be able to call the Supervisor as this add-on.
+        self.env.pop("SUPERVISOR_TOKEN", None)
+        self.env.pop("HASSIO_TOKEN", None)
+        ACCOUNTS.append(self)
+
+    @contextlib.contextmanager
+    def acting(self) -> Iterator[None]:
+        """Touch files as the agent's user, in this thread only.
+
+        The server is root and the agent can write in its own folders, so a link planted
+        there would otherwise lead the server into the other agent's files.
+        """
+        if self.ids is None:
+            yield
+            return
+        group = LIBC.setfsgid(self.ids[1])
+        user = LIBC.setfsuid(self.ids[0])
+        try:
+            yield
+        finally:
+            LIBC.setfsuid(user)
+            LIBC.setfsgid(group)
+
+    def spawn(self) -> dict[str, Any]:
+        """What subprocess needs to start something as this agent."""
+        if self.ids is None:
+            return {"env": self.env}
+        user, group = self.ids
+        return {"env": self.env, "user": user, "group": group, "extra_groups": []}
+
+    def give(self, path: Path) -> None:
+        """Hand a folder over to the agent, and to nobody else."""
+        path.chmod(0o700)
+        if self.ids is not None:
+            os.chown(path, *self.ids)
+
+    def prepare(self) -> None:
+        """The folders the agent has to find in place."""
+        self.home.mkdir(parents=True, exist_ok=True)
+        if self.ids is not None and self.home.stat().st_uid != self.ids[0]:
+            # A restored backup need not have kept the owners. Links are not followed.
+            for folder, _, files in os.walk(self.home):
+                for name in ("", *files):
+                    os.chown(os.path.join(folder, name), *self.ids, follow_symlinks=False)
+        self.give(self.home)
+        self.tmp.mkdir(exist_ok=True)
+        self.give(self.tmp)
+        with self.acting():
+            self.chat_dir.mkdir(exist_ok=True)
+
+    def off_limits(self) -> list[str]:
+        """What this agent's own rules tell it to leave alone."""
+        others = [str(account.home) for account in ACCOUNTS if account is not self]
+        return [*others, str(OPTIONS_PATH)]
+
+    def run(self, argv: list, timeout: int = 300, cwd: Path | None = None) -> tuple[bool, str]:
+        """A short CLI call whose output we want. Returns (ok, text)."""
+        try:
+            done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                check=False,
+                **self.spawn(),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+        return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+    def exists(self, path: Path) -> bool:
+        with self.acting():
+            return path.is_file()
+
+    def which(self, binary: str) -> str | None:
+        with self.acting():
+            return shutil.which(binary, path=self.env["PATH"])
 
 
 class ApiError(Exception):
@@ -240,25 +348,7 @@ def mcp_summary(definition: dict) -> str:
     return " ".join(part for part in parts if part)[:200]
 
 
-def run_command(argv: list, timeout: int = 300, cwd: Path | None = None) -> tuple:
-    """A short CLI call whose output we want. Returns (ok, text)."""
-    try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=CLI_ENV,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return False, f"{type(exc).__name__}: {exc}"
-    return done.returncode == 0, (done.stdout + done.stderr).strip()
-
-
-def cached_version(binary: str, cache: dict, force: bool = False) -> str | None:
+def cached_version(account: Account, binary: str, cache: dict, force: bool = False) -> str | None:
     """What `<binary> --version` says, cached briefly.
 
     The web UI polls health often, and spawning the binary each time for a string that only
@@ -268,7 +358,7 @@ def cached_version(binary: str, cache: dict, force: bool = False) -> str | None:
     """
     if not force and time.monotonic() - cache["checked_at"] < INSTALLED_TTL_SEC:
         return cache["version"]
-    ok, output = run_command([binary, "--version"], timeout=30)
+    ok, output = account.run([binary, "--version"], timeout=30)
     # "2.1.228 (Claude Code)" -> "2.1.228"
     version = output.split()[0] if ok and output else None
     # Only cache a real answer: caching None right after an install would report

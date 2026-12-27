@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed: the panel answered `403 Forbidden` where the Supervisor has an IPv6 address as well
+  as an IPv4 one.
+
 ## 1.1.0
 
 - **Antigravity answers by default**, with `gemini-helium` at `low` effort. To have Claude Code

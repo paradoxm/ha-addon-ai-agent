@@ -521,7 +521,12 @@
             // The running job has already been taken off the queue, so qsize alone
             // reads 0 for the whole run — the one moment you want a number.
             els.queueReading.textContent = health.queued + (health.job_running ? 1 : 0);
-            houseZone = health.timezone || undefined;
+            const zone = health.timezone || undefined;
+            if (zone !== houseZone) {
+                // The conversation was drawn before this was known, on the browser's clock.
+                houseZone = zone;
+                loadChat();
+            }
             els.updates.textContent = health.auto_update
                 ? `auto · ${health.update_channel}`
                 : "manual";

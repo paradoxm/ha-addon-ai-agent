@@ -27,22 +27,31 @@ else
     UI_TOKEN="${API_TOKEN}"
 fi
 
-# Ingress traffic arrives from the Supervisor. Its address is resolved rather
-# than hardcoded: a wrong literal would answer every ingress request with 403.
+# Ingress traffic arrives from the Supervisor. Its addresses are resolved rather than
+# hardcoded: a wrong literal would answer every ingress request with 403. All of them are
+# let in, because `getent hosts` alone names only the IPv6 one where there are both, and
+# ingress comes over IPv4.
 # `|| true` is load-bearing: getent exits 2 when the name is unknown, and bashio
 # runs with `set -o pipefail`, so without it the add-on would die here silently.
-SUPERVISOR_IP="$(getent hosts supervisor 2>/dev/null | awk '{print $1; exit}')" || true
-if [ -n "${SUPERVISOR_IP}" ]; then
-    ALLOW="allow ${SUPERVISOR_IP}; deny all;"
-    bashio::log.info "Ingress restricted to the Supervisor at ${SUPERVISOR_IP}"
-else
+SUPERVISOR_IPS="$({
+    getent ahostsv4 supervisor
+    getent ahostsv6 supervisor
+    getent hosts supervisor
+} 2>/dev/null | awk '$1 !~ /^::ffff:/ && !seen[$1]++ {print $1}')" || true
+if ! grep -qF . <<< "${SUPERVISOR_IPS}"; then
     # Fall back to the documented literal rather than to no restriction at all:
-    # this port serves an unauthenticated root terminal, so failing open would
+    # this port serves terminals that ask for no password, so failing open would
     # hand a shell to any co-resident add-on. The address is derived, not magic —
     # the Supervisor is always .2 of the 172.30.32.0/23 internal network.
-    ALLOW="allow 172.30.32.2; deny all;"
-    bashio::log.warning "Could not resolve 'supervisor'; assuming 172.30.32.2"
+    SUPERVISOR_IPS="172.30.32.2 ${SUPERVISOR_IPS}"
+    bashio::log.warning "Could not resolve an IPv4 address of 'supervisor'; assuming 172.30.32.2"
 fi
+ALLOW=""
+for address in ${SUPERVISOR_IPS}; do
+    ALLOW+="allow ${address}; "
+done
+ALLOW+="deny all;"
+bashio::log.info "Ingress restricted to the Supervisor: ${ALLOW}"
 
 # The web UI talks to the API through nginx, which supplies the token so the
 # browser never holds it.

@@ -554,12 +554,15 @@ def test_a_caller_can_name_the_conversation_it_opens_while_the_turn_is_still_run
             lambda: client.get(f"/jobs/{job_id}").json.get("session_id"),
             description="the turn to say which conversation it is in",
         )
+        # The id is published a moment before the name is written.
         named = wait_until(
-            lambda: listed_session(client, session),
-            description="the conversation to be listed",
+            lambda: (
+                (found := listed_session(client, session))
+                and found["title"] == "Церемония 23.08 — Костя и Настя"
+                and found
+            ),
+            description="the conversation to be listed under its name",
         )
-
-        assert named["title"] == "Церемония 23.08 — Костя и Настя"
         assert named["custom"] is True
         assert client.get(f"/jobs/{job_id}").json["status"] == "running", "and it is still working"
     finally:

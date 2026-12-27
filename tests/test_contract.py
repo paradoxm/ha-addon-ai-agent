@@ -75,7 +75,7 @@ def test_a_conversation_is_named_continued_and_deleted(client, name):
     assert entry.keys() >= {"preview", "messages", "updated_at", "custom"}
 
     renamed = client.send_json("POST", "/chat/rename", {"session": session, "title": "Again"})
-    assert renamed.status in {200, 201}
+    assert (renamed.status, renamed.json["title"]) == (200, "Again")
     wait_until(lambda: not client.get("/chat").json["pending"])
     assert client.request("DELETE", f"/chat/sessions/{session}").status == 200
     assert not agents.AGENTS[name].has_session(session)

@@ -174,6 +174,18 @@ def test_a_turn_let_go_by_hand_is_left_alone(addon, client, monkeypatch, running
     assert job["limit_override"] is True
 
 
+def test_a_pause_by_hand_does_not_bring_the_guard_back(addon, client, monkeypatch, running):
+    usage_says(addon, monkeypatch, 96.0)
+    addon.hold_for_limits(running)
+    client.send_json("POST", f"/jobs/{running}/resume")
+
+    client.send_json("POST", f"/jobs/{running}/pause")
+    client.send_json("POST", f"/jobs/{running}/resume")
+
+    assert addon.hold_for_limits(running) is None
+    assert client.get(f"/jobs/{running}").json["paused"] is False
+
+
 def test_a_turn_frozen_by_hand_is_not_thawed_by_the_guard(addon, client, monkeypatch, running):
     usage_says(addon, monkeypatch, 3.0)
     client.send_json("POST", f"/jobs/{running}/pause")

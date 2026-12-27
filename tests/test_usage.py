@@ -2,11 +2,13 @@
 
 import json
 import os
+import threading
 import time
 import urllib.error
 
 import common
 import pytest
+from conftest import wait_until
 
 PAYLOAD = {
     "five_hour": {"utilization": 96.0, "resets_at": "2026-08-12T20:40:00+00:00"},
@@ -977,3 +979,42 @@ def test_the_figures_are_reported_even_when_the_reading_cannot_be_had(addon, cli
 
     assert usage["available"] is False
     assert usage["thresholds"] == {"session": addon.SESSION_THRESHOLD, "week": addon.WEEK_THRESHOLD}
+
+
+def slow_reading(addon, monkeypatch, percent):
+    """Readings that end only when the test says so, and how many were begun."""
+    begun, finish = [], threading.Event()
+
+    def read():
+        begun.append(1)
+        finish.wait(30)
+        return {"session": {"percent": percent, "resets_at": None}, "week": None}
+
+    monkeypatch.setattr(addon.agent_claude, "read_windows", read)
+    return begun, finish
+
+
+def test_an_old_reading_with_room_is_answered_from_and_renewed_behind(addon, monkeypatch):
+    begun, finish = slow_reading(addon, monkeypatch, 20.0)
+    room = {"available": True, "enough": True}
+    addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=room)
+
+    try:
+        assert [addon.usage_for_start("claude") for _ in range(5)] == [room] * 5
+        wait_until(lambda: begun, description="the reading to begin")
+    finally:
+        finish.set()
+
+    wait_until(lambda: addon.USAGE_CACHE["claude"]["value"] is not room)
+    assert addon.usage_for_start("claude")["session"]["percent"] == 20.0
+    assert len(begun) == 1, "those who came meanwhile share one reading"
+
+
+def test_an_old_reading_that_says_stop_is_not_taken_at_its_word(addon, monkeypatch):
+    begun, finish = slow_reading(addon, monkeypatch, 1.0)
+    finish.set()
+    full = {"available": True, "enough": False}
+    addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=full)
+
+    assert addon.usage_for_start("claude")["enough"] is True
+    assert len(begun) == 1

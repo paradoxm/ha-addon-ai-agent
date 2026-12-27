@@ -424,15 +424,13 @@
         els.uOutput.hidden = !state.output;
         els.uOutput.textContent = state.output || "";
 
-        els.uInstall.disabled = Boolean(running || health.job_running || updateRequested);
+        els.uInstall.disabled = Boolean(running || updateRequested);
         els.uInstall.textContent = running || updateRequested
             ? "Installing…"
             : health.update_available
                 ? `Update → ${health.available_version}`
                 : health.version ? `Reinstall ${health.update_channel}` : "Install";
-        els.uInstall.title = health.job_running
-            ? "A job is running; updating is blocked until it finishes"
-            : "Downloads it into the add-on's own volume";
+        els.uInstall.title = "Downloads it into the add-on's own volume";
         els.uCheck.disabled = running;
     }
 
@@ -930,7 +928,7 @@
         const note = document.createElement("p");
         note.className = "command-note";
         note.textContent = busy
-            ? `${job.command === "compact" ? "Compacting" : "Renaming"}…`
+            ? "Compacting…"
             : `${job.command} failed: ${job.error || "no detail given"}`;
         if (!busy) note.classList.add("command-note--error");
         return note;
@@ -963,7 +961,10 @@
             drop.addEventListener("click", async () => {
                 drop.disabled = true;
                 try {
-                    await api(`jobs/${encodeURIComponent(job.id)}`, { method: "DELETE" });
+                    const path = `jobs/${encodeURIComponent(job.id)}`;
+                    // The server deletes nothing that may still start.
+                    if (job.status === "queued") await api(`${path}/cancel`, { method: "POST" });
+                    await api(path, { method: "DELETE" });
                     loadChat();
                 } catch (error) {
                     showError(`Could not remove: ${error.message}`);
@@ -991,6 +992,8 @@
             if (++chatFailures >= POLL_FAILURES_ALLOWED) {
                 showError(`Lost track of the conversation: ${error.message}`);
                 scheduleChat(0);
+            } else {
+                scheduleChat(1200);
             }
         }
     }
@@ -1184,11 +1187,9 @@
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ session: session.id, title }),
                 });
-                // The rename runs as a turn, so the transcript needs a moment before
-                // the new title can be read back.
                 session.title = title;
                 renderHistory();
-                setTimeout(refreshSessions, 4000);
+                refreshSessions();
             } catch (error) {
                 showError(`Could not rename: ${error.message}`);
                 renderHistory();
@@ -1337,12 +1338,6 @@
     // is better than accepting it and failing at the server.
     function validateSettings() {
         const text = els.settingsJson.value.trim();
-        if (!text) {
-            els.settingsStatus.textContent = "Empty — saving would write {}.";
-            els.settingsStatus.className = "hint";
-            els.settingsSave.disabled = false;
-            return;
-        }
         try {
             const parsed = JSON.parse(text);
             if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -1670,11 +1665,6 @@
                     saveButton.disabled = false;
                     return;
                 }
-                if (!text.value.trim()) {
-                    setStatus("Empty — saving would write nothing.");
-                    saveButton.disabled = false;
-                    return;
-                }
                 try {
                     JSON.parse(text.value);
                     setStatus("Valid JSON.", "ok");
@@ -1745,7 +1735,7 @@
         {
             key: "folder",
             heading: "This folder only",
-            note: "configured for /data/chat, where the conversation runs",
+            note: "configured for the folder the conversation runs in",
         },
     ];
 

@@ -616,15 +616,37 @@ test("and it can be removed, even though it never started", async () => {
     const page = await bootConsole({
         chat: () => ({
             ...CHAT,
-            pending: [{ id: "job-waiting", status: "created", prompt: "a message nobody wants" }],
+            pending: [{ id: "job-waiting", status: "queued", prompt: "a message nobody wants" }],
         }),
+        "jobs/job-waiting/cancel": () => ({ id: "job-waiting", status: "failed" }),
+        "jobs/job-waiting": () => ({ deleted: "job-waiting" }),
     });
 
     const drop = [...page.$$(".queued button")].find((b) => b.textContent === "remove");
     await page.click(drop);
 
-    assert.ok(page.requests.some(({ path, method }) =>
-        path === "jobs/job-waiting" && method === "DELETE"));
+    // The server deletes nothing that may still start, so it is taken out of the line first.
+    assert.deepEqual(
+        page.requests.filter(({ path }) => path.startsWith("jobs/")).map(({ path, method }) => `${method} ${path}`),
+        ["POST jobs/job-waiting/cancel", "DELETE jobs/job-waiting"],
+    );
+    page.close();
+});
+
+test("one failed request does not stop the page following a reply", async () => {
+    let asked = 0;
+    const page = await bootConsole({
+        chat: () => {
+            asked += 1;
+            if (asked === 2) return new Error("a blip");
+            return { ...CHAT, pending: [{ id: "job-1", status: "running", prompt: "p", partial: "" }] };
+        },
+    });
+
+    await page.tick(1300);
+    await page.tick(1300);
+
+    assert.ok(asked >= 3, `asked ${asked} times`);
     page.close();
 });
 

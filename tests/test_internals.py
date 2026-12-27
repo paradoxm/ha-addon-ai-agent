@@ -9,6 +9,7 @@ carries on with something sensible instead of failing the request.
 
 import json
 import subprocess
+import sys
 import threading
 import time
 
@@ -1175,3 +1176,77 @@ def test_waiting_for_a_process_gives_up_rather_than_hanging(addon, monkeypatch):
     monkeypatch.setattr(addon, "SPAWN_GRACE_SEC", 0.05)
 
     assert addon.process_of_the_running_turn("a-job") is None
+
+
+def run_script(addon, tmp_path, script, prompt="", **more):
+    argv = [sys.executable, "-c", script]
+    return addon.run_turn(tmp_path, tmp_path, argv, prompt, lambda _folder: "s", **more)
+
+
+LONGER_THAN_THE_PIPE = "x" * 1_000_000
+
+
+def test_a_cli_that_ends_without_reading_its_prompt_is_judged_by_its_own_exit(addon, tmp_path):
+    assert run_script(addon, tmp_path, "raise SystemExit(3)", LONGER_THAN_THE_PIPE) == 3
+
+
+def test_a_cli_that_never_reads_its_prompt_still_runs_out_of_time(addon, tmp_path, monkeypatch):
+    monkeypatch.setattr(addon, "TIMEOUT_SEC", 1)
+    began = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_script(addon, tmp_path, "import time; time.sleep(60)", LONGER_THAN_THE_PIPE)
+
+    assert time.monotonic() - began < 20
+
+
+def test_a_turn_cancelled_before_its_process_existed_does_not_run(addon, tmp_path):
+    addon.CANCELLED.add("early")
+    try:
+        code = run_script(
+            addon, tmp_path, "import time; time.sleep(60)", turn=addon.Turn(job_id="early")
+        )
+    finally:
+        addon.CANCELLED.discard("early")
+
+    assert code == -addon.signal.SIGKILL
+
+
+def test_a_failure_around_the_turn_does_not_leave_its_process_behind(addon, tmp_path):
+    turn, seen = addon.Turn(), []
+
+    def disk_full(_session):
+        seen.append(turn.proc)
+        raise OSError("no space left on device")
+
+    with pytest.raises(OSError, match="no space"):
+        run_script(addon, tmp_path, "import time; time.sleep(60)", on_session=disk_full, turn=turn)
+
+    assert seen[0].poll() is not None
+
+
+def test_a_running_turn_is_read_again_only_once_it_has_said_more(addon, monkeypatch):
+    job = addon.create_job({"prompt": "long"})
+    log = addon.job_dir(job["id"]) / "stream.jsonl"
+    log.write_text("one")
+    reads = []
+    monkeypatch.setattr(
+        addon.agent_claude, "stream_text", lambda folder: reads.append(folder) or len(reads)
+    )
+
+    assert [addon.live(job, "stream_text") for _ in range(3)] == [1, 1, 1]
+    log.write_text("one and more")
+    assert addon.live(job, "stream_text") == 2
+
+
+def test_a_turn_whose_cli_is_gone_says_so(addon, monkeypatch):
+    monkeypatch.setattr(addon.agent_claude, "installed_version", lambda force=False: None)
+    job = addon.create_job({"prompt": "nobody to ask"})
+
+    addon.run_job(job["id"])
+
+    assert "Claude Code is not installed yet" in addon.read_job(job["id"])["error"]
+
+
+def test_a_conversation_without_a_transcript_reads_as_empty(addon, transcripts_dir):
+    assert addon.agent_claude.read_conversation("0" * 12) == ([], [])

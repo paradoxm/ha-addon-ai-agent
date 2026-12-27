@@ -211,8 +211,7 @@ def test_the_conversation_is_named_by_claude_and_the_name_can_be_changed(fresh_c
     renaming = client.send_json(
         "POST", "/chat/rename", {"session": session, "title": "My own title"}
     )
-    assert renaming.status == 201
-    wait_for_status(client, renaming.json["id"], "done")
+    assert renaming.status == 200
 
     assert client.get("/chat").json["title"] == "My own title"
     listed = client.get("/chat/sessions").json["sessions"]
@@ -221,17 +220,10 @@ def test_the_conversation_is_named_by_claude_and_the_name_can_be_changed(fresh_c
     assert named["custom"] is True
 
 
-def test_renaming_does_not_leave_the_command_in_the_transcript(fresh_conversation):
-    client = fresh_conversation
-    turn = send_message(client, "a conversation to rename")
-    wait_for_reply(client, turn["id"])
-    session = client.get("/chat").json["session"]
+def test_renaming_a_conversation_nobody_has_is_refused(client):
+    answer = client.send_json("POST", "/chat/rename", {"session": "0" * 12, "title": "Named"})
 
-    renaming = client.send_json("POST", "/chat/rename", {"session": session, "title": "Renamed"})
-    wait_for_status(client, renaming.json["id"], "done")
-
-    texts = [line["text"] for line in client.get("/chat").json["turns"]]
-    assert not any(text.startswith("/rename") for text in texts)
+    assert answer.status == 404
 
 
 @pytest.mark.parametrize(
@@ -260,9 +252,9 @@ def test_a_long_multiline_title_is_flattened_to_one_line(addon, fresh_conversati
         "POST", "/chat/rename", {"session": session, "title": "two\nlines " + "x" * 200}
     )
 
-    assert renaming.status == 201
-    assert "\n" not in renaming.json["prompt"]
-    assert len(renaming.json["prompt"]) == len("/rename ") + 120
+    assert renaming.status == 200
+    assert "\n" not in renaming.json["title"]
+    assert len(renaming.json["title"]) == 120
 
 
 def test_new_chat_empties_the_transcript_and_resume_brings_a_conversation_back(
@@ -365,8 +357,8 @@ def test_renaming_leaves_none_of_its_own_bookkeeping_in_the_window(
     wait_for_reply(client, turn["id"])
     session = client.get("/chat").json["session"]
 
-    renaming = client.send_json("POST", "/chat/rename", {"session": session, "title": "Renamed"})
-    wait_for_status(client, renaming.json["id"], "done")
+    # As somebody typing it in the terminal does.
+    wait_for_reply(client, send_message(client, "/rename Renamed")["id"])
 
     transcript = (transcripts_dir / f"{session}.jsonl").read_text()
     assert "<command-name>" in transcript

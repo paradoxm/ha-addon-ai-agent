@@ -49,7 +49,7 @@ HOME = ACCOUNT.home
 CHAT_DIR = ACCOUNT.chat_dir
 SKILLS_DIR = HOME / ".claude" / "skills"
 # Slash commands of its own that work without a terminal; the value form needs 2.1.205+.
-COMMANDS = ("compact", "rename")
+COMMANDS = ("compact",)
 # What the console tells a person to type, and what it calls this agent's memory file.
 HINTS = {"sign_in": "claude", "mcp_add": "claude mcp add", "memory": "CLAUDE.md"}
 

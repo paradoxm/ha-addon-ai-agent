@@ -74,7 +74,7 @@ const DEFAULT_ROUTES = {
     // the request, not about the reply.
     "chat/new": () => ({ session: null }),
     "chat/resume": () => ({ session: "abcdef12-0000-4000-8000-000000000001", turns: [] }),
-    "chat/rename": () => ({ id: "job-rename", status: "queued", command: "rename" }),
+    "chat/rename": () => ({ session: "s", title: "t" }),
     "chat/compact": () => ({ id: "job-compact", status: "queued", command: "compact" }),
     "usage": () => USAGE,
     "update": () => ({ status: "running", target: "latest" }),

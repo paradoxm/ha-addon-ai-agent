@@ -126,6 +126,10 @@ test("the permissions tab shows the file and refuses to save broken JSON", async
     assert.equal(page.id("settings-save").disabled, true);
     assert.match(page.text("#settings-status"), /JSON/);
 
+    page.id("settings-json").value = "";
+    page.id("settings-json").dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    assert.equal(page.id("settings-save").disabled, true, "the server refuses an empty file");
+
     page.close();
 });
 
@@ -170,11 +174,10 @@ test("the updates tab offers the version that is waiting", async () => {
     page.close();
 });
 
-test("updating is out of reach while a job is running, and says why", async () => {
+test("a running job does not rule out an update: it may be the other agent's", async () => {
     const page = await openSettings({ health: { ...HEALTH, job_running: true } }, "tab-updates");
 
-    assert.equal(page.id("u-install").disabled, true);
-    assert.match(page.id("u-install").title, /job is running/);
+    assert.equal(page.id("u-install").disabled, false);
 
     page.close();
 });

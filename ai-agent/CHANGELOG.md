@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0
+
+- **Changed: `POST /chat/rename` answers `200` with the title for both agents**, at once and
+  without spending a turn. For Claude Code it used to be `201` with a job.
+- A short question no longer waits several seconds for the limits to be read first.
+- Fixed: two turns could write one conversation at the same time — a message sent right
+  after *Compact*, or a caller resuming the conversation the console was in.
+- Fixed: a queued message went to whichever conversation was open when its turn came.
+- Fixed: after one failed request the console stopped following the reply.
+- Fixed: *remove* on a queued message did nothing, and the message still ran.
+- Fixed: a turn cancelled just before its CLI started ran to the end anyway.
+- Fixed: a very long prompt could hide the CLI's own error, or outlast the timeout.
+- Fixed: a turn let past the limit by hand could be frozen again after a pause.
+- Antigravity that is still being installed says so, instead of asking for a sign-in.
+- A turn of one agent no longer rules out an update of the other in *Settings*.
+
 ## 1.2.1
 
 - Fixed: the limits went on saying "not signed in" for up to three minutes after signing in.

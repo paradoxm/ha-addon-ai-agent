@@ -276,7 +276,10 @@ def test_a_list_of_models_that_cannot_be_read_refuses_nothing(addon, client, mon
 def test_an_agent_that_is_not_installed_says_so(client, stub_behaviour):
     stub_behaviour("STUB_AGY_VERSION", "")
 
-    assert "Antigravity is not installed yet" in ask(client)["error"]
+    answer = client.send_json("POST", "/jobs", {"prompt": "hello", "agent": "antigravity"})
+
+    assert answer.status == 503
+    assert "Antigravity is not installed yet" in answer.json["error"]
 
 
 def turn(addon, tmp_path, **job):

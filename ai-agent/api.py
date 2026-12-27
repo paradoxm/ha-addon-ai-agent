@@ -100,6 +100,9 @@ MAX_SYSTEM_PROMPT_CHARS = 20_000
 # only, and they are the conversation history, so they are kept far longer.
 JOBS_KEPT = 50
 CHAT_KEPT = 500
+# How long a conversation another program opened is kept after its last turn. Claude Code
+# drops its own after as long.
+SESSION_DAYS = 30
 
 INTERNAL_FILES = {"stream.jsonl"}
 TERMINAL_STATUSES = {"done", "failed", "interrupted"}
@@ -408,6 +411,57 @@ def forget_session(session: str) -> dict:
         set_current_session(None, agent)
     print(f"[api] conversation {session} deleted", flush=True)
     return {"deleted": session}
+
+
+# The conversations other programs opened, and with which agent. Only these are deleted for
+# age: the console's own, and one begun in a terminal, are somebody's to keep.
+CALLERS_PATH = DATA / "caller-sessions.json"
+CALLERS_LOCK = threading.Lock()
+
+
+def note_caller_session(job: dict, sessions: dict) -> None:
+    """Carried on in the console, a conversation is the console's from then on."""
+    session = job.get("session_id")
+    if not session:
+        return
+    if job.get("chat") and job.get("source", "console") == "console":
+        sessions.pop(session, None)
+    elif not job.get("resumed_from"):
+        sessions[session] = agent_of(job)
+
+
+def forget_old_sessions() -> None:
+    """Delete the conversations of other programs that nobody has carried on for a month."""
+    with CALLERS_LOCK:
+        known = read_json(CALLERS_PATH) or {}
+        # Those from before this list was kept, as far as their jobs are still here.
+        for job in reversed(list_jobs()):
+            note_caller_session(job, known)
+        write_json(CALLERS_PATH, known)
+    cutoff = (time.time() - SESSION_DAYS * 24 * 3600) * 1e9
+    for session, agent in known.items():
+        stamp = AGENTS[agent].session_stamp(session)
+        if stamp is not None and (stamp > cutoff or session == current_session(agent)):
+            continue
+        try:
+            if stamp is not None:
+                forget_session(session)
+        except ApiError as exc:
+            print(f"[api] conversation {session} kept: {exc.message}", flush=True)
+            continue
+        with CALLERS_LOCK:
+            left = read_json(CALLERS_PATH) or {}
+            left.pop(session, None)
+            write_json(CALLERS_PATH, left)
+
+
+def forget_old_sessions_loop() -> None:
+    while True:
+        try:
+            forget_old_sessions()
+        except Exception as exc:  # noqa: BLE001 - tomorrow is another day
+            print(f"[api] old conversations: {type(exc).__name__}: {exc}", flush=True)
+        time.sleep(CHECK_INTERVAL_SEC)
 
 
 def safe_subpath(base: Path, relative: str) -> Path:
@@ -964,6 +1018,10 @@ def run_job(job_id: str) -> None:
         if job.get("session_id") != session:
             job["session_id"] = session
             update_job(job_id, session_id=session)
+            with CALLERS_LOCK:
+                known = read_json(CALLERS_PATH) or {}
+                note_caller_session(job, known)
+                write_json(CALLERS_PATH, known)
         # Only a conversation this turn opened. One that was resumed has a name already —
         # its own, or one its caller gave it when it was new.
         if job.get("title") and not job.get("resumed_from") and not named:
@@ -2380,6 +2438,7 @@ def main() -> None:
     for name in AGENTS:
         threading.Thread(target=auto_update_loop, args=(name,), daemon=True).start()
     threading.Thread(target=limit_watch, daemon=True).start()
+    threading.Thread(target=forget_old_sessions_loop, daemon=True).start()
     if ready.LIMIT:
         may_start = lambda name: not CLI_LOCKS[name].locked()  # noqa: E731
         threading.Thread(target=ready.loop, args=(may_start,), daemon=True).start()

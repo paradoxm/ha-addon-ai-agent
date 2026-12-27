@@ -451,6 +451,9 @@ stop the CLI the moment a wall appears:
   process group, so every subagent stops with it. Nothing more is spent, nothing is lost,
   and the run's own timeout does not count while it waits. `GET /jobs/<id>` then carries
   `paused: true`, `paused_reason: "limits"` and `resumes_at`;
+- a window that comes back **more than six hours** from now freezes nothing: the turn carries on
+  until it ends or the provider refuses it, and then it is `failed`. No job is ever queued to
+  wait for a window;
 - once the window resets it **carries on by itself**, `SIGCONT`, from exactly where it
   stopped;
 - `POST /jobs/<id>/resume` overrules the guard, and it stays overruled for that turn.

@@ -24,6 +24,7 @@ from common import (
     MAX_NOTICE_CHARS,
     MAX_RESULT_CHARS,
     NO_MODEL,
+    NOT_SIGNED_IN,
     NOTICES_KEPT,
     OPTIONS,
     SAFE_MODEL,
@@ -931,7 +932,7 @@ def signed_in_token() -> tuple[str | None, str]:
     """
     oauth = credentials().get("claudeAiOauth")
     if not isinstance(oauth, dict):
-        return None, "not signed in"
+        return None, NOT_SIGNED_IN
     token = oauth.get("accessToken")
     token = token if isinstance(token, str) and token else None
     expires_at = oauth.get("expiresAt")
@@ -945,7 +946,7 @@ def signed_in_token() -> tuple[str | None, str]:
     if spent:
         return (renew_access_token(token), "the sign-in has expired")
     if not token:
-        return None, "not signed in"
+        return None, NOT_SIGNED_IN
     return token, ""
 
 

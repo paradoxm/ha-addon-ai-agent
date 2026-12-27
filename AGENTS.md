@@ -6,3 +6,5 @@
 - This repository is public. Never commit tokens, private addresses, real Home Assistant
   entity ids or personal data, in code, tests, docs or commit messages.
 - Code, comments and docs are in English.
+- Changes reach `main` only through a pull request, and only the owner, `paradoxm`, merges it.
+  Run `tools/check.sh` before opening one: nothing on GitHub does it for you.

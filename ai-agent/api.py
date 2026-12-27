@@ -29,6 +29,7 @@ and accept job inputs you would run on your own machine.
 """
 
 import contextlib
+import functools
 import hmac
 import io
 import json
@@ -45,7 +46,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import ready
@@ -452,8 +453,9 @@ class Turn:
     they are stopped.
     """
 
-    def __init__(self, agent: str = DEFAULT_AGENT) -> None:
+    def __init__(self, agent: str = DEFAULT_AGENT, job_id: str = "") -> None:
         self.agent = agent
+        self.job_id = job_id
         self.proc: subprocess.Popen | None = None
         self.paused_at: float | None = None
 
@@ -477,21 +479,20 @@ def agent_of(job: dict) -> str:
     return name if name in AGENTS else DEFAULT_AGENT
 
 
-def lane_of(job: dict) -> str:
-    """Which conversation a job belongs to, for keeping its turns in order.
+def lanes_of(job: dict) -> set[str]:
+    """What a job must have to itself, for keeping the turns of a conversation in order.
 
-    The console's own turns continue whatever conversation it is showing when they start,
-    so they are all one lane — one for each agent, which work side by side. A turn that
-    names a conversation is in that one's. Anything else — a one-off job, a caller's first
-    message — opens something new and is its own.
+    The console's own turns run one at a time — for each agent, which work side by side —
+    as the first of a new conversation cannot say yet which one the next belongs to. A turn
+    that carries a conversation on holds that one too, whoever sent it. Anything else — a
+    one-off job, a caller's first message — opens something new and is its own.
     """
-    if (
-        job.get("chat")
-        and job.get("source", "console") == "console"
-        and not job.get("resumed_from")
-    ):
-        return f"console:{agent_of(job)}"
-    return str(job.get("resumed_from") or job["id"])
+    lanes = set()
+    if job.get("chat") and job.get("source", "console") == "console":
+        lanes.add(f"console:{agent_of(job)}")
+    if job.get("resumed_from"):
+        lanes.add(str(job["resumed_from"]))
+    return lanes or {str(job["id"])}
 
 
 def turn_of(job_id: str) -> Turn | None:
@@ -622,6 +623,21 @@ def _list_files(base: Path) -> list:
     return files
 
 
+def live(job: dict, reader: str) -> Any:
+    """What a running turn has said or done so far. `reader` is the agent's own function."""
+    folder = job_dir(job["id"])
+    size = 0
+    with account_of(job).acting(), contextlib.suppress(OSError):
+        size = (folder / "stream.jsonl").stat().st_size
+    return read_stream(agent_of(job), reader, folder, size)
+
+
+@functools.lru_cache(maxsize=16)
+def read_stream(agent: str, reader: str, folder: Path, size: int) -> Any:
+    """Kept until the log grows: it is long, and several callers may be polling one turn."""
+    return getattr(AGENTS[agent], reader)(folder)
+
+
 def create_job(payload: dict) -> dict:
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt:
@@ -636,10 +652,7 @@ def create_job(payload: dict) -> dict:
         raise ApiError(400, f"unsafe source: {source!r}")
 
     # An explicit session lets the history list act on a conversation that is not
-    # the current one. For an ordinary chat message the session is deliberately NOT
-    # captured here: a message queued while the agent is still answering would freeze
-    # a session id that does not exist yet and start a second conversation. It is
-    # resolved when the turn actually runs.
+    # the current one.
     resume = str(payload.get("resume") or "") or None
     if resume and not SESSION_ID.fullmatch(resume):
         raise ApiError(400, "resume must be a session id")
@@ -654,6 +667,11 @@ def create_job(payload: dict) -> dict:
     agent_name = asked or owner or (console_agent() if chat and source == "console" else "")
     agent_name = agent_name or DEFAULT_AGENT
     agent = AGENTS[agent_name]
+    # The console's message is for the conversation it was written in, whatever is open by
+    # the time its turn comes. None while the first turn of a new one still runs: which
+    # conversation that is gets settled when this one starts.
+    if chat and source == "console" and not resume:
+        resume = current_session(agent_name)
 
     model = str(payload.get("model") or agent.DEFAULT_MODEL)
     if not SAFE_MODEL.fullmatch(model):
@@ -766,7 +784,7 @@ def create_job(payload: dict) -> dict:
 
 def start_job(job_id: str) -> dict:
     if GUARD_LIMITS:
-        usage = read_usage(agent_of(read_job(job_id)))
+        usage = usage_for_start(agent_of(read_job(job_id)))
         worst = usage.get("worst") if usage.get("available") else None
         # Refused rather than held: a caller that asked at a bad moment should hear so at
         # once and decide for itself. A reading that cannot be had lets the turn through.
@@ -814,6 +832,12 @@ def start_turn(
         )
 
 
+def feed(stdin: IO[bytes], prompt: bytes) -> None:
+    """Hand the prompt over. A CLI that ends without reading it says why in its output."""
+    with contextlib.suppress(OSError), stdin:
+        stdin.write(prompt)
+
+
 def run_turn(
     workdir: Path,
     bookkeeping: Path,
@@ -848,12 +872,17 @@ def run_turn(
     """
     turn = turn or Turn()
     agent = AGENTS[turn.agent]
+    written = prompt.encode()
     process = start_turn(agent, workdir, bookkeeping, argv, waiting)
     turn.proc = process
-    if process.stdin is not None:
-        process.stdin.write(prompt.encode())
-        process.stdin.close()
     try:
+        # Cancelled while there was no process to stop yet.
+        if turn.job_id in CANCELLED:
+            kill_tree(process, signal.SIGKILL)
+        # On a thread of its own: a prompt longer than the pipe holds waits for the CLI to
+        # read it, and the timeout below has to count meanwhile.
+        if process.stdin is not None:
+            threading.Thread(target=feed, args=(process.stdin, written), daemon=True).start()
         # Waited for a second at a time rather than in one call, so that a frozen
         # run does not burn its own timeout while it is frozen.
         deadline = time.monotonic() + TIMEOUT_SEC
@@ -872,9 +901,12 @@ def run_turn(
             if turn.paused_at is not None:
                 deadline += 1
             if time.monotonic() >= deadline:
-                kill_tree(process, signal.SIGKILL)
                 raise subprocess.TimeoutExpired(argv, TIMEOUT_SEC)
     finally:
+        # Out of time, or something here failed: either way nobody is left to look after it.
+        if process.poll() is None:
+            kill_tree(process, signal.SIGKILL)
+            process.wait()
         turn.proc = None
         turn.paused_at = None
 
@@ -900,8 +932,8 @@ def run_job(job_id: str) -> None:
     job["status"] = "running"
     job["started_at"] = now()
     write_job(job)
-    # Resolved now rather than at queue time, so a message that waited its turn
-    # continues the conversation the previous turn created.
+    # Still open only for a message sent before the conversation had an id: it continues
+    # the one the previous turn created.
     #
     # Only for the console's own turns: another caller that did not name a
     # conversation gets a new one rather than joining whatever this window happens to
@@ -1038,7 +1070,7 @@ def run_job(job_id: str) -> None:
     print(f"[api] job {job_id} {job['status']}", flush=True)
 
 
-def take_next_job() -> tuple[str, str] | None:
+def take_next_job() -> tuple[str, set[str]] | None:
     """The oldest waiting job that may start now, claimed — or None. Call under SLOTS.
 
     Not while an update holds its agent's binary, and not past MAX_PARALLEL. A job whose
@@ -1048,19 +1080,21 @@ def take_next_job() -> tuple[str, str] | None:
     """
     if len(RUNNING) >= MAX_PARALLEL:
         return None
+    held = set(LANES)
     for job_id in list(PENDING):
         state = read_json(record_path(job_id)) or {}
         # It may have been stopped, or deleted, while it waited.
         if state.get("status") != "queued":
             PENDING.remove(job_id)
             continue
-        lane = lane_of(state)
-        if lane in LANES or CLI_LOCKS[agent_of(state)].locked():
+        lanes = lanes_of(state)
+        if lanes & held or CLI_LOCKS[agent_of(state)].locked():
+            held |= lanes
             continue
         PENDING.remove(job_id)
-        LANES.add(lane)
-        RUNNING[job_id] = Turn(agent_of(state))
-        return job_id, lane
+        LANES.update(lanes)
+        RUNNING[job_id] = Turn(agent_of(state), job_id)
+        return job_id, lanes
     return None
 
 
@@ -1072,7 +1106,7 @@ def worker() -> None:
             while claimed is None:
                 SLOTS.wait()
                 claimed = take_next_job()
-        job_id, lane = claimed
+        job_id, lanes = claimed
         try:
             run_job(job_id)
         except Exception as exc:  # noqa: BLE001 - a bad job must not kill the worker
@@ -1080,7 +1114,7 @@ def worker() -> None:
         finally:
             with SLOTS:
                 RUNNING.pop(job_id, None)
-                LANES.discard(lane)
+                LANES.difference_update(lanes)
                 SLOTS.notify_all()
 
 
@@ -1147,7 +1181,7 @@ def freeze_job(
         paused_at=None,
         resumes_at=None,
         paused_reason=None,
-        limit_override=True if by_hand else None,
+        **({"limit_override": True} if by_hand else {}),
     )
     print(f"[api] job {job_id} carrying on", flush=True)
     return {**job, "paused": False, "changed": True}
@@ -1367,6 +1401,31 @@ USAGE_CACHE: dict[str, dict[str, Any]] = {
     name: {"checked_at": float("-inf"), "value": None} for name in AGENTS
 }
 USAGE_BACKOFF: dict[str, float] = dict.fromkeys(AGENTS, 0.0)
+# One reading at a time for each agent: whoever comes meanwhile gets that one's answer.
+USAGE_LOCKS = {name: threading.Lock() for name in AGENTS}
+
+
+def usage_for_start(agent: str) -> dict:
+    """The allowance as last read, renewed behind the caller's back once it is old.
+
+    A reading takes seconds, which a short question would spend waiting. Only a reading that
+    says stop is worth waiting for a newer one. At worst one turn slips past the limit, and
+    the guard looks at every running turn anyway.
+    """
+    last = USAGE_CACHE[agent]["value"]
+    if last is None or not last.get("enough", True):
+        return read_usage(agent)
+    if cached_usage(agent) is None:
+        threading.Thread(target=read_usage, args=(agent,), daemon=True).start()
+    return last
+
+
+def cached_usage(agent: str, force: bool = False) -> dict | None:
+    """The last reading, while it is too early for another."""
+    cache = USAGE_CACHE[agent]
+    waiting = USAGE_BACKOFF[agent] - time.monotonic()
+    fresh = time.monotonic() - cache["checked_at"] < USAGE_TTL_SEC
+    return cache["value"] if waiting > 0 or (not force and fresh) else None
 
 
 def read_usage(agent: str, force: bool = False) -> dict:
@@ -1377,12 +1436,15 @@ def read_usage(agent: str, force: bool = False) -> dict:
     is to let a caller hold back before a long run — not to become a new way for runs to
     fail.
     """
-    cache = USAGE_CACHE[agent]
-    waiting = USAGE_BACKOFF[agent] - time.monotonic()
-    fresh = time.monotonic() - cache["checked_at"] < USAGE_TTL_SEC
-    if (waiting > 0 or (not force and fresh)) and cache["value"] is not None:
-        return cache["value"]
+    cached = cached_usage(agent, force)
+    if cached is not None:
+        return cached
+    with USAGE_LOCKS[agent]:
+        return cached_usage(agent, force) or renew_usage(agent)
 
+
+def renew_usage(agent: str) -> dict:
+    cache = USAGE_CACHE[agent]
     answer: dict[str, Any] = {
         "available": False,
         "agent": agent,
@@ -1936,7 +1998,7 @@ class Handler(BaseHTTPRequestHandler):
                     # What the agent has said so far, so the reply appears as it is
                     # written rather than all at once at the end.
                     if job.get("status") == "running":
-                        job["partial"] = agent.stream_text(JOBS_DIR / job["id"])
+                        job["partial"] = live(job, "stream_text")
                         # A frozen turn looks exactly like a working one otherwise, and
                         # the console would show a spinner for hours with no way out.
                         job["paused"] = is_paused(job["id"])
@@ -2019,24 +2081,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "a session id is required")
             if not title:
                 raise ApiError(400, "a title is required")
-            # Newlines would end the command; the length keeps a title a title.
+            # One line in a list; the length keeps a title a title.
             title = re.sub(r"\s+", " ", title)[:120]
-            keeper = AGENTS[owner_of(session) or console_agent()]
-            if "rename" not in keeper.COMMANDS:
-                keeper.set_session_title(session, title)
-                return self._send(200, {"session": session, "title": title})
-            return self._send(
-                201,
-                create_job(
-                    {
-                        "prompt": f"/rename {title}",
-                        "chat": True,
-                        "command": "rename",
-                        "resume": session,
-                        "start": True,
-                    }
-                ),
-            )
+            owner = owner_of(session)
+            if owner is None or not AGENTS[owner].set_session_title(session, title):
+                raise ApiError(404, f"no such conversation: {session}")
+            return self._send(200, {"session": session, "title": title})
 
         if parts == ["chat", "agent"] and method == "POST":
             # Each agent keeps its own conversation, so switching back finds it as it was.
@@ -2166,9 +2216,8 @@ class Handler(BaseHTTPRequestHandler):
                 job["files"] = list_job_files(parts[1])
                 if job.get("status") == "running":
                     # So a caller polling a long run has something to show for it.
-                    whose = AGENTS[agent_of(job)]
-                    job["partial"] = whose.stream_text(JOBS_DIR / safe_name(parts[1]))
-                    job["activity"] = whose.stream_activity(JOBS_DIR / safe_name(parts[1]))
+                    job["partial"] = live(job, "stream_text")
+                    job["activity"] = live(job, "stream_activity")
                     # Whether it is moving at all: a caller showing a status to somebody
                     # must not say "working" about a turn that stands frozen.
                     job["paused"] = is_paused(parts[1])

@@ -99,17 +99,18 @@ the agent's own sessions, so a conversation started here continues in the termin
 - The reply streams in as it is written. **Cancel** on the in-flight reply stops it,
   which is what `Esc` does in the terminal.
 - Sending while the agent is still answering **queues** the message. Queued messages
-  are listed under the composer in the order they will run, and each resolves the
-  conversation to continue at the moment it starts — so a queued message joins the
-  conversation rather than forking a new one.
+  are listed under the composer in the order they will run, and each belongs to the
+  conversation it was written in, whichever one is open by the time its turn comes.
+  Only a message sent before a new conversation has answered for the first time joins
+  whatever is open when it starts.
 - **Model**, **effort** and **permission mode** sit in the conversation's header.
   They default to the add-on's options and apply to the next message only.
 - **New chat** starts a fresh conversation — the equivalent of `/clear`, which has
   no headless form: a conversation with nothing to resume simply is a new one.
 - The **magnifier** opens the conversation list with a filter box. Opening one is
   `/resume`. A conversation can be renamed there, or by clicking the name in the
-  header. Claude Code keeps the name in its own transcript; Antigravity has no such
-  command, so the add-on keeps it. Antigravity's list holds the conversations started
+  header. Claude Code keeps the name in its own transcript; for Antigravity the add-on
+  keeps it. Antigravity's list holds the conversations started
   through this add-on. The **bin** removes one for good, and asks first: it
   becomes a red tick, and only the second press deletes. A conversation with a
   turn in flight is refused — that transcript is open in the CLI.
@@ -377,7 +378,7 @@ answers `503` and says so.
 | `POST` | `/chat/agent` | `{"agent": …}` — which agent the console shows |
 | `POST` | `/chat/new` | Forget the current conversation, so the next message starts one |
 | `POST` | `/chat/resume` | `{"session": …}` — continue that conversation |
-| `POST` | `/chat/rename` | `{"session": …, "title": …}`. `201` with a job for Claude Code, `200` with the new title for Antigravity |
+| `POST` | `/chat/rename` | `{"session": …, "title": …}`. `200` with the new title, at once and without a turn; `404` for a conversation neither agent has |
 | `DELETE` | `/chat/sessions/<id>` | Delete a conversation — its transcript, which is the only place it lives |
 | `POST` | `/chat/compact` | Runs `/compact` on the current conversation |
 | `POST` | `/jobs` | `{"agent": …, "prompt": …, "model": …, "start": true}` |
@@ -465,6 +466,10 @@ week is what a fortnight of work has to fit inside, and a lower figure there kee
 in reserve. Work stops when either is past its own figure, whichever that is. Each window in
 `GET /usage` carries the `threshold` it is judged against, `thresholds` reports the pair, and
 `worst` is the window with the least room left to its own figure — not the fuller one.
+
+A turn starts on the last reading while that one leaves room, and a reading older than
+`usage_check_seconds` is renewed meanwhile, so a short question does not wait for it. One
+turn may slip past the figure that way; the watch over running turns still sees it.
 
 How often it looks depends on how close the wall is: a quarter of an hour away from it, two
 minutes when nearly there. A reading that cannot be had never stops work — the endpoint is

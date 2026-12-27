@@ -81,16 +81,67 @@ def test_an_update_waits_for_every_turn_not_only_the_first(addon, client, two_sl
 
 
 @pytest.mark.parametrize(
-    ("job", "lane"),
+    ("job", "lanes"),
     [
-        ({"id": "a", "chat": True}, "console:claude"),
-        ({"id": "a", "chat": True, "source": "console"}, "console:claude"),
-        ({"id": "a", "chat": True, "agent": "antigravity"}, "console:antigravity"),
-        ({"id": "a", "chat": True, "source": "console", "resumed_from": "s"}, "s"),
-        ({"id": "a", "chat": True, "source": "alice", "resumed_from": "s"}, "s"),
-        ({"id": "a", "chat": True, "source": "alice"}, "a"),
-        ({"id": "a"}, "a"),
+        ({"id": "a", "chat": True}, {"console:claude"}),
+        ({"id": "a", "chat": True, "source": "console"}, {"console:claude"}),
+        ({"id": "a", "chat": True, "agent": "antigravity"}, {"console:antigravity"}),
+        (
+            {"id": "a", "chat": True, "source": "console", "resumed_from": "s"},
+            {"console:claude", "s"},
+        ),
+        ({"id": "a", "chat": True, "source": "alice", "resumed_from": "s"}, {"s"}),
+        ({"id": "a", "chat": True, "source": "alice"}, {"a"}),
+        ({"id": "a"}, {"a"}),
     ],
 )
-def test_which_conversation_a_job_waits_behind(addon, job, lane):
-    assert addon.lane_of(job) == lane
+def test_which_conversation_a_job_waits_behind(addon, job, lanes):
+    assert addon.lanes_of(job) == lanes
+
+
+@pytest.fixture
+def conversation(client, two_slots, stub_behaviour):
+    """A conversation the console is showing, with turns long enough to overlap from here on."""
+    stub_behaviour("STUB_SLEEP", "0")
+    client.send_json("POST", "/chat/new")
+    opening = start(client, two_slots, "opening", chat=True)
+    wait_for_status(client, opening, "done")
+    stub_behaviour("STUB_SLEEP", "300")
+    yield client.get("/chat").json["session"]
+    client.send_json("POST", "/chat/new")
+
+
+def test_a_message_waits_for_the_compaction_before_it(addon, client, two_slots, conversation):
+    compacting = client.send_json("POST", "/chat/compact").json["id"]
+    two_slots.append(compacting)
+    message = start(client, two_slots, "right after it", chat=True)
+
+    wait_for_status(client, compacting, "running")
+    assert client.get(f"/jobs/{message}").json["status"] == "queued"
+
+    addon.cancel_job(compacting)
+    wait_for_status(client, message, "running")
+
+
+def test_another_caller_waits_for_the_conversation_the_console_is_in(
+    addon, client, two_slots, conversation
+):
+    message = start(client, two_slots, "from the console", chat=True)
+    caller = start(client, two_slots, "from a bot", chat=True, source="bot", resume=conversation)
+
+    wait_for_status(client, message, "running")
+    assert client.get(f"/jobs/{caller}").json["status"] == "queued"
+
+
+def test_a_queued_message_stays_with_the_conversation_it_was_written_in(
+    addon, client, two_slots, conversation
+):
+    running = start(client, two_slots, "still working", chat=True)
+    queued = start(client, two_slots, "meant for this one", chat=True)
+    wait_for_status(client, running, "running")
+
+    client.send_json("POST", "/chat/new")
+    addon.cancel_job(running)
+    wait_for_status(client, queued, "running")
+
+    assert client.get(f"/jobs/{queued}").json["resumed_from"] == conversation

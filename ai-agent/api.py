@@ -586,7 +586,12 @@ def prune_jobs() -> None:
     the conversation itself lives in the agent's own transcript rather than here.
     """
     kept = {True: 0, False: 0}
+    day_ago = (datetime.now(UTC) - timedelta(days=1)).isoformat()
     for job in list_jobs():
+        # Never started, and a caller that was refused at the start may leave one each time.
+        if job.get("status") == "created" and str(job.get("created_at")) < day_ago:
+            drop_job(job["id"])
+            continue
         chat = bool(job.get("chat"))
         kept[chat] += 1
         limit = CHAT_KEPT if chat else JOBS_KEPT
@@ -663,6 +668,9 @@ def create_job(payload: dict) -> dict:
         raise ApiError(400, f"permission_mode must be one of {', '.join(agent.PERMISSION_MODES)}")
 
     command = payload.get("command")
+    # Typed as a prompt it means the same, and not every CLI takes it as one.
+    if command is None and prompt == "/compact" and "compact" in agent.COMMANDS:
+        command = "compact"
     if command is not None and command not in agent.COMMANDS:
         raise ApiError(400, f"command must be one of {', '.join(agent.COMMANDS)}")
 
@@ -1023,9 +1031,9 @@ def run_job(job_id: str) -> None:
         job.pop(key, None)
     # Under the lock, and last: the guard may have written to this record while the turn
     # ran, and whichever of the two writes second must not undo the other's decision.
+    ready.note(job, job.get("session_id") if job["status"] == "done" else None)
     with JOB_LOCK:
         write_job(job)
-    ready.note(job, job.get("session_id") if job["status"] == "done" else None)
     print(f"[api] job {job_id} {job['status']}", flush=True)
 
 
@@ -1794,6 +1802,11 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[api] {fmt % args}", flush=True)
 
     def _send(self, status: int, payload, content_type="application/json", filename=None):
+        # What a CLI reads as it starts has changed, so none that has started is current. Before
+        # the answer: whoever gets it may ask for a turn at once.
+        if self.command != "GET" and self.path.lstrip("/").startswith(READ_AT_START):
+            for name in AGENTS:
+                ready.clear(name)
         if content_type == "application/json":
             body = json.dumps(payload, ensure_ascii=False, indent=2).encode()
         else:
@@ -2268,10 +2281,6 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str):
         try:
             self._handle(method)
-            # What a CLI reads as it starts has changed, so none that has started is current.
-            if method != "GET" and self.path.lstrip("/").startswith(READ_AT_START):
-                for name in AGENTS:
-                    ready.clear(name)
         except ApiError as exc:
             self._send(exc.status, {"error": exc.message})
         except Exception as exc:  # noqa: BLE001 - never drop the connection silently

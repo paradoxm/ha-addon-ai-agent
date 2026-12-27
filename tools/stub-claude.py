@@ -56,6 +56,9 @@ def run(argv: list) -> int:
     resume = None
     if "--resume" in argv:
         resume = argv[argv.index("--resume") + 1]
+        if not transcript_path(resume).is_file():
+            print(f"No conversation found with session ID: {resume}", file=sys.stderr)
+            return 1
     session = resume or str(uuid.uuid4())
 
     # /rename is what writes a user-set title; /compact is a no-op that succeeds.

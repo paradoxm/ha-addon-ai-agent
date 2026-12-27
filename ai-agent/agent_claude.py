@@ -162,7 +162,7 @@ SETTINGS_PATH = HOME / ".claude" / "settings.json"
 # The built-in tools every turn may use without asking. Skills run their own scripts, so
 # Bash has to be among them — a convenience for the agent, not a security boundary; see
 # the module docstring.
-ALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep"]
+ALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch"]
 SLASH_COMMAND = re.compile(r"/(compact|rename|clear|model|effort)\b")
 
 # Claude Code records far more than the conversation. A slash command, its output,

@@ -197,6 +197,11 @@ for Antigravity. The list shows the agent on show; deleting removes both copies.
 `?agent=` limits any of this to one agent. Each job is a fresh CLI process, so a newly uploaded
 skill is picked up by the next run.
 
+A prompt that begins with `/<name>` runs that skill, with either agent, whether or not it has
+`disable-model-invocation`. Send no `lean` with it: that turns skills off. Antigravity reads the
+file with a tool, 45 KiB or 800 lines at a time, so keep the essentials of a longer one at the
+top. To give the agents different versions of a skill, upload each with `?agent=`.
+
 ### Will an add-on update wipe them?
 
 No. `/data` is a persistent volume that Home Assistant keeps across restarts and
@@ -216,6 +221,7 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 | `antigravity_model` | `gemini-helium` | A name from `agy models`, or `default` for its own choice. |
 | `antigravity_effort` | `low` | The same five levels, of which each model has its own few; one the model lacks is left out. |
 | `antigravity_permission_mode` | `accept-edits` | `accept-edits`, `default` or `plan`. See below. |
+| `antigravity_allow_commands` | `false` | Whether Antigravity may run any command without asking. See below. |
 | `api_token` | empty | Required before the API accepts traffic from the network. See below. |
 | `timeout_minutes` | `90` | A run past this is killed and the job marked failed. |
 | `synced_plugins` | `false` | Claude Code only. Plugins claude.ai syncs to the account stay disabled unless switched on by hand with `claude plugin enable <name>@synced`. `true` leaves them as they come. |
@@ -233,11 +239,15 @@ and the API both override them per message. A value outside the documented set i
 refused with `400` rather than passed to the CLI to fail there.
 
 **What runs without asking.** Nobody is there to answer a question, so whatever an agent would
-ask about is refused. Both agents may therefore always run commands and read and write files —
-as their own unprivileged user, inside this container — and everything else, such as an MCP
-tool, needs a rule in **Settings → Permissions**. A job whose turn was refused something says so
-in `refused`. Neither agent can be told to skip its permission checks here. To take commands
-away from a job, name its `tools`, or send `lean`.
+ask about is refused, and a job says what in `refused`. Either agent may search the web, and
+read and write files as its own unprivileged user, inside this container. Claude Code may run
+commands too. **Antigravity may run commands only with `antigravity_allow_commands` on**, which
+a skill that runs scripts needs. Everything else, such as an MCP tool, needs a rule in
+**Settings → Permissions**. Neither agent can be told to skip its permission checks here. To
+allow a job less, name its `tools`, or send `lean`.
+
+Antigravity finds things with a web search but has no tool of its own to open a page: with
+commands allowed it can fetch one with `curl`.
 
 A mode your plan does not include fails when it is used, and the failure is
 reported on that turn. The add-on cannot grey it out in advance: what the CLI
@@ -339,7 +349,8 @@ conversation is refused with `409`. A job reports its `agent` back.
 A caller need not know which agent it gets: requests, statuses, results and errors have the
 same shape for both. Where they really differ — models, efforts, modes, windows of the plan —
 `GET /health` lists what the agent has, and anything else — `haiku` sent to Antigravity, say —
-is refused at once with `400` and the agent's name. An Antigravity nobody has signed in to
+is refused at once with `400` and the agent's name. A job that resumes a conversation nobody
+knows ends as `failed`; it never opens another in its place. An Antigravity nobody has signed in to
 answers `503` and says so.
 
 | Method | Path | Purpose |

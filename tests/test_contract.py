@@ -3,6 +3,7 @@
 Nothing here names an agent: one more in agents.AGENTS is one more run of these.
 """
 
+import importlib
 import json
 import re
 from pathlib import Path
@@ -90,6 +91,64 @@ def test_a_conversation_carried_on_is_noticed(client, name):
 
     assert before is not None and cli.session_stamp(first["session_id"]) != before
     assert cli.session_stamp("00000000-0000-0000-0000-000000000000") is None
+
+
+def test_a_conversation_nobody_knows_fails_and_opens_no_other(client, name):
+    unknown = "11111111-2222-4333-8444-555555555555"
+    done = run(client, name, chat=True, source="tv", resume=unknown)
+
+    assert done["status"] == "failed"
+    assert unknown in done["error"] and done["session_id"] in {None, unknown}
+    assert agents.AGENTS[name].session_stamp(unknown) is None
+
+
+def test_compact_typed_as_a_prompt_is_the_command(client, name):
+    first = run(client, name, chat=True, source="bot")
+    done = run(client, name, chat=True, source="bot", resume=first["session_id"], prompt="/compact")
+
+    assert (done["status"], done["command"]) == ("done", "compact")
+
+
+def test_a_full_week_looks_the_same_whoever_is_working(
+    addon, client, name, monkeypatch, stub_behaviour
+):
+    """The guard's fields on a running turn, and the refusal of the next one."""
+    stub_behaviour("STUB_SLEEP", "30")
+    job = client.send_json("POST", "/jobs", {"agent": name, "prompt": "x", "start": True}).json
+    wait_until(lambda: client.get(f"/jobs/{job['id']}").json["status"] == "running")
+    soon = (addon.datetime.now(addon.UTC) + addon.timedelta(hours=1)).isoformat()
+    monkeypatch.setattr(
+        importlib.import_module(f"agent_{name}"),
+        "read_windows",
+        lambda: {"session": None, "week": {"percent": 99.5, "resets_at": soon}},
+    )
+    addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
+    addon.USAGE_BACKOFF[name] = 0.0
+    try:
+        usage = client.get(f"/usage?agent={name}").json
+        addon.hold_for_limits(job["id"])
+        held = client.get(f"/jobs/{job['id']}").json
+        refused = client.send_json("POST", "/jobs", {"agent": name, "prompt": "y", "start": True})
+
+        assert usage["enough"] is False
+        assert (usage["worst"]["kind"], usage["worst"]["resets_at"]) == ("week", soon)
+        assert (held["paused"], held["paused_reason"]) == (True, "limits")
+        assert held["resumes_at"] == soon
+        assert refused.status == 429 and "week" in refused.json["error"]
+    finally:
+        client.send_json("POST", f"/jobs/{job['id']}/cancel")
+        addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
+
+
+def test_a_job_left_unstarted_for_a_day_is_dropped(addon, client, name):
+    old = client.send_json("POST", "/jobs", {"agent": name, "prompt": "old"}).json["id"]
+    new = client.send_json("POST", "/jobs", {"agent": name, "prompt": "new"}).json["id"]
+    addon.update_job(old, created_at="2026-01-01T00:00:00+00:00")
+
+    addon.prune_jobs()
+
+    assert client.get(f"/jobs/{old}").status == 404
+    assert client.get(f"/jobs/{new}").status == 200
 
 
 def test_a_lean_turn_with_its_own_prompt_and_a_tool(client, name):

@@ -625,7 +625,8 @@
     // Without a reading — not every agent gives one — length is the only sign there is.
     const LONG_CONVERSATION = 30;
 
-    function renderContext({ context, turns }, busy) {
+    function renderContext({ context: reading, turns }, busy) {
+        const context = reading?.window ? reading : null;
         els.context.hidden = !context;
         els.compact.hidden = context
             ? context.left_percent >= 50

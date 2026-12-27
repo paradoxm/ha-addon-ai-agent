@@ -38,9 +38,15 @@ configuration:
   antigravity_permission_mode:
     name: "Antigravity: permission mode"
     description: >-
-      Commands and files are allowed in the first two, as the agent's own unprivileged
-      user. Whatever else would need a question is refused, because nobody is there to
+      Files are allowed in the first two, as the agent's own unprivileged user, and
+      commands if the next option is on. Whatever else would need a question is refused, because nobody is there to
       answer it; accept-edits asks about less than default. plan only reads and proposes.
+  antigravity_allow_commands:
+    name: "Antigravity: run any command"
+    description: >-
+      Off, a turn that wants to run a command is refused it. On, every turn may run any
+      command without asking, inside this add-on and as the agent's own unprivileged user.
+      Needed by skills that run scripts.
   api_token:
     name: API token
     description: >-

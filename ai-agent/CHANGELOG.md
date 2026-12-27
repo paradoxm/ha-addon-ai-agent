@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- **Conversations opened by other programs are deleted thirty days after their last turn**,
+  with either agent. Those of the console are left alone. Claude Code already did this by
+  itself; Antigravity's stayed for good.
+
 ## 1.3.0
 
 - **Changed: `POST /chat/rename` answers `200` with the title for both agents**, at once and

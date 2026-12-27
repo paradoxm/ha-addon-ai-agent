@@ -632,6 +632,11 @@ which are downloaded again after a restore.
   looking around `/data` than a list in a chat window would be.
 - **Old jobs are pruned.** The newest 50 finished jobs are kept; older ones are
   deleted with their uploads and outputs when a new job is created.
+- **Old conversations of other programs are deleted** thirty days after their last turn:
+  those opened through the API by a job that is not the console's. The console's own, and
+  one you carried on there, are left alone by the add-on. Claude Code also deletes its
+  conversations by itself after `cleanupPeriodDays`, thirty unless its settings say
+  otherwise, and that goes for the console's too.
 - **Turn the add-on's Watchdog option on.** It defaults to off. With it on, Home
   Assistant restarts the add-on when the container reports itself unhealthy, and what
   the image checks is nginx, the API behind it and the terminal — every thirty seconds,

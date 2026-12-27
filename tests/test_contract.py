@@ -332,3 +332,79 @@ def test_an_agent_is_started_without_the_add_on_s_tokens():
         assert not {"SUPERVISOR_TOKEN", "HASSIO_TOKEN", "ADDON_INTERNAL_TOKEN"} & set(
             agent.ACCOUNT.env
         )
+
+
+@pytest.fixture
+def aged(monkeypatch, name):
+    """Makes conversations look as if nobody had carried them on for that many days."""
+    module = importlib.import_module(f"agent_{name}")
+    real, ages = module.session_stamp, {}
+
+    def stamp(session):
+        found = real(session)
+        return found and found - ages.get(session, 0) * 24 * 3600 * 10**9
+
+    monkeypatch.setattr(module, "session_stamp", stamp)
+    return ages
+
+
+def test_a_callers_conversation_is_deleted_after_a_month(addon, client, name, aged):
+    old, recent = (run(client, name, chat=True, source="tv")["session_id"] for _ in range(2))
+    aged.update({old: addon.SESSION_DAYS + 1, recent: addon.SESSION_DAYS - 1})
+    addon.create_job({"prompt": "never started, so no conversation"})
+
+    addon.forget_old_sessions()
+
+    assert not agents.AGENTS[name].has_session(old)
+    assert agents.AGENTS[name].has_session(recent)
+    assert old not in addon.read_json(addon.CALLERS_PATH)
+
+
+def test_a_conversation_of_the_console_is_never_deleted_for_its_age(addon, client, name, aged):
+    client.send_json("POST", "/chat/new")
+    own = run(client, name, chat=True)["session_id"]
+    taken_over = run(client, name, chat=True, source="tv")["session_id"]
+    run(client, name, chat=True, resume=taken_over)
+    aged.update({own: 400, taken_over: 400})
+
+    addon.forget_old_sessions()
+
+    assert agents.AGENTS[name].has_session(own)
+    assert agents.AGENTS[name].has_session(taken_over)
+    client.send_json("POST", "/chat/new")
+
+
+def test_a_conversation_that_cannot_be_deleted_is_tried_again(
+    addon, client, name, aged, monkeypatch
+):
+    old = run(client, name, chat=True, source="tv")["session_id"]
+    aged[old] = 400
+
+    def refuse(_session):
+        raise addon.ApiError(502, "the CLI would not")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(addon, "forget_session", refuse)
+        addon.forget_old_sessions()
+    assert old in addon.read_json(addon.CALLERS_PATH)
+
+    addon.forget_old_sessions()
+    assert not agents.AGENTS[name].has_session(old)
+
+
+def test_the_cleanup_outlives_a_failure(addon, monkeypatch):
+    class Enough(Exception):
+        pass
+
+    def fail():
+        raise OSError("no space left on device")
+
+    def sleep(seconds):
+        assert seconds == addon.CHECK_INTERVAL_SEC
+        raise Enough
+
+    monkeypatch.setattr(addon, "forget_old_sessions", fail)
+    monkeypatch.setattr(addon, "time", type("Clock", (), {"sleep": staticmethod(sleep)}))
+
+    with pytest.raises(Enough):
+        addon.forget_old_sessions_loop()

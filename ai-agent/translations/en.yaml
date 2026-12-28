@@ -1,5 +1,13 @@
 ---
 configuration:
+  api_token:
+    name: API token
+    description: >-
+      What another add-on or program sends to use the API. Made by itself at the first
+      start: reload this page to see it, and copy it from here. For a new one, empty the
+      field, save and restart; whoever uses the old one then needs the new one. Your own
+      works too, of at least 16 characters of A-Z a-z 0-9 . _ ~ - . Calls from outside
+      also need port 7682 mapped below.
   default_agent:
     name: Default agent
     description: >-
@@ -47,14 +55,6 @@ configuration:
       Off, a turn that wants to run a command is refused it. On, every turn may run any
       command without asking, inside this add-on and as the agent's own unprivileged user.
       Needed by skills that run scripts.
-  api_token:
-    name: API token
-    description: >-
-      A value you invent — nothing issues it. Leave it empty and the API listens
-      on localhost only, reachable through this add-on's web UI but not from other
-      add-ons. Set it, and map port 7682, to let another add-on send prompts.
-      At least 16 characters of A-Z a-z 0-9 . _ ~ - ; generate one with
-      python3 -c "import secrets; print(secrets.token_urlsafe(48))".
   session_threshold:
     name: Stop the five-hour window at
     description: >-

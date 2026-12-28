@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.5.0
+
+For programs that use the API:
+
+- **Changed: a field a job does not have is refused with `400`** and named, and `start` and
+  `chat` must be `true` or `false`. A misspelt field used to be ignored.
+- `GET /jobs/<id>?wait=60` answers as soon as the job ends, so nobody has to ask over and over.
+- `request_id` in a job makes it safe to send again: the same one never starts a second job.
+- A job that was stopped says `cancelled: true`; its `status` is `failed`, as before.
+- A refusal a program can act on has a `code`: `limits`, `not_installed` or `not_signed_in`.
+  `limits` also says `window` and `resets_at`, and sends `Retry-After`.
+- `GET /jobs` takes `status`, `source`, `agent` and `limit`; `GET /chat/sessions` takes `agent`.
+
+In the console:
+
+- Fixed: text typed in *Memory* or *Config* was lost on switching tabs or closing Settings.
+- Fixed: an error in Settings or in the history was shown behind the window, and stayed on the
+  page after the next thing had worked.
+- Fixed: on a phone the reason a turn had failed could be out of sight.
+- Fixed: a running turn no longer drops the selected text and the keyboard's place every second.
+- Deleting a conversation asks in words, has a larger button on a phone, and a double tap does
+  not count as the answer. The *Skills* tab says that deleting a skill deletes it from both agents.
+- The keyboard stays inside an open window, and *reduce motion* now stops every animation.
+
 ## 1.4.2
 
 - Shorter code in the server and the console; nothing works differently.

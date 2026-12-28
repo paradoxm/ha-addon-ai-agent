@@ -374,7 +374,7 @@ answers `503` and says so.
 | `DELETE` | `/skills/<name>` | Remove a skill from both agents, or from `?agent=` |
 | `GET` | `/chat` | The conversation: its id and name, the transcript, the queue, a failed turn, notices, context left |
 | `POST` | `/chat` | Send a message. Same body as a job, started at once |
-| `GET` | `/chat/sessions` | Every conversation on disk, and which one is current |
+| `GET` | `/chat/sessions` | The conversations of the agent on show, or of `?agent=`, and which one is current |
 | `POST` | `/chat/agent` | `{"agent": …}` — which agent the console shows |
 | `POST` | `/chat/new` | Forget the current conversation, so the next message starts one |
 | `POST` | `/chat/resume` | `{"session": …}` — continue that conversation |
@@ -388,10 +388,10 @@ answers `503` and says so.
 | `POST` | `/jobs/<id>/pause` | Freeze the run and its subagents. Spends nothing, loses nothing, and the timeout stops counting |
 | `POST` | `/jobs/<id>/resume` | Let it carry on |
 | `GET` | `/usage` | How much of the plan's allowance is gone (`session` is `null` for Antigravity), when each resets, and whether that is `enough` to work on — each window against its own figure, `session_threshold` and `week_threshold` |
-| `GET` | `/jobs/<id>` | Status, result or error, and produced files. While it runs, also `partial` and `activity` |
+| `GET` | `/jobs/<id>` | Status, result or error, and produced files. While it runs, also `partial` and `activity`. `?wait=60` answers once the job ends |
 | `GET` | `/jobs/<id>/files/<path>` | Download a produced file |
 | `DELETE` | `/jobs/<id>` | Delete the job and its files |
-| `GET` | `/jobs` | All jobs, newest first |
+| `GET` | `/jobs` | The jobs still kept, newest first. Narrowed with `?status=`, `?source=`, `?agent=` and `?limit=` |
 | `PUT` | `/state/<key>` | Keep a JSON object of your own under a name you choose |
 | `PATCH` | `/state/<key>` | Change part of it and leave the rest alone. `null` takes a field out |
 | `GET` | `/state/<key>` | Read it back exactly as it was left |
@@ -399,13 +399,28 @@ answers `503` and says so.
 | `GET` | `/state` | The keys in use |
 
 `status` moves through `created` → `queued` → `running` → `done` or `failed`.
-Poll `GET /jobs/<id>`; there is no callback. While a job runs, that answer also
-carries `partial` — the reply as far as it has been written — and `activity`, the last
+`GET /jobs/<id>?wait=<seconds>`, up to 60, answers the moment the job ends, or when the time is
+up with the job as it stands; ask again until the status is one of the last two, and give the
+request a timeout longer than the wait. Without `wait` it answers at once. While a job runs, that
+answer also carries `partial` — the reply as far as it has been written — and `activity`, the last
 few tool calls with the file or command each was pointed at. That is what a caller
 shows someone who is waiting: a long run is often quiet for minutes at a time.
 
+A job somebody stopped ends as `failed` too, with `cancelled: true`, which tells it from one
+that went wrong.
+
+**Errors.** Every refusal is `{"error": "…"}`, a sentence for a person. The ones a program can do
+something about have a `code` as well: `limits` (`429`, with `window`, `resets_at` and a
+`Retry-After` header), `not_installed` and `not_signed_in` (both `503`).
+
+**Sending again.** When the answer to a `POST /jobs` or `POST /chat` is lost, send the same body
+again with the same `request_id`, a string of your own of up to 100 letters, digits and `._:-`.
+The job made the first time comes back, and no second one starts. It is remembered for each
+`source` as long as the job is kept: the last 50 jobs, and the last 500 chat turns.
+
 A job may carry `agent`, `effort`, `permission_mode`, `resume`, `source`, `title`, `lean`,
-`system_prompt` and `tools` alongside `prompt` and `model`. `{job_dir}` and `{job_id}` in a prompt are replaced with the job's own
+`system_prompt`, `tools` and `request_id` alongside `prompt`, `model`, `start` and `chat`; any
+other field is refused with `400`. `{job_dir}` and `{job_id}` in a prompt are replaced with the job's own
 directory and id when it is created, which is how a prompt names the folder its
 uploads are in. `source` says who sent the job: the console leaves it alone, and
 anything else — a script driving the API, say — names itself, which keeps its
@@ -531,7 +546,7 @@ curl -s -X POST http://homeassistant.local:7682/jobs \
 
 ### With input files
 
-Upload the files before starting, then poll. The job directory is the CLI's
+Upload the files before starting, then wait. The job directory is the CLI's
 working directory, so the prompt can use relative paths.
 
 ```bash
@@ -548,7 +563,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   "http://homeassistant.local:7682/jobs/$ID/start"
 
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://homeassistant.local:7682/jobs/$ID" | jq '{status, error, files}'
+  "http://homeassistant.local:7682/jobs/$ID?wait=60" | jq '{status, error, files}'
 ```
 
 Every file the run produced is listed in `files`, excluding the uploads and the
@@ -630,8 +645,8 @@ which are downloaded again after a restore.
   shows a failed turn's reason inline and deliberately has no file browser: files
   belong to the API jobs that produce them, and the terminal is a better tool for
   looking around `/data` than a list in a chat window would be.
-- **Old jobs are pruned.** The newest 50 finished jobs are kept; older ones are
-  deleted with their uploads and outputs when a new job is created.
+- **Old jobs are pruned.** The newest 50 finished jobs are kept, and the newest 500 chat
+  turns; older ones are deleted with their uploads and outputs when a new job is created.
 - **Old conversations of other programs are deleted** thirty days after their last turn:
   those opened through the API by a job that is not the console's. The console's own, and
   one you carried on there, are left alone by the add-on. Claude Code also deletes its

@@ -6,6 +6,8 @@ Nothing here names an agent: one more in agents.AGENTS is one more run of these.
 import importlib
 import json
 import re
+import threading
+import time
 from pathlib import Path
 
 import agents
@@ -408,3 +410,127 @@ def test_the_cleanup_outlives_a_failure(addon, monkeypatch):
 
     with pytest.raises(Enough):
         addon.forget_old_sessions_loop()
+
+
+# --------------------------------------------------------------------------- #
+# asking for a job, waiting for it, sending it again
+# --------------------------------------------------------------------------- #
+
+
+def ask(client, **fields):
+    return client.send_json("POST", "/jobs", {"prompt": "hi", "agent": "claude", **fields})
+
+
+def ended(client, job_id):
+    return client.get(f"/jobs/{job_id}?wait=30").json
+
+
+def test_waiting_answers_as_soon_as_the_job_ends(client, stub_behaviour):
+    stub_behaviour("STUB_SLEEP", "1")
+    began = time.monotonic()
+
+    job = ended(client, ask(client, start=True).json["id"])
+
+    assert job["status"] == "done"
+    assert 0.9 < time.monotonic() - began < 15
+
+
+def test_waiting_gives_the_job_as_it_stands_when_the_time_is_up(client):
+    job = ask(client).json
+
+    assert client.get(f"/jobs/{job['id']}?wait=1").json["status"] == "created"
+    client.request("DELETE", f"/jobs/{job['id']}")
+
+
+@pytest.mark.parametrize("wait", ["61", "-1", "soon", "", "1.5"])
+def test_a_wait_that_is_no_number_of_seconds_is_refused(client, wait):
+    job = ask(client).json
+
+    assert client.get(f"/jobs/{job['id']}?wait={wait}").status == 400
+    client.request("DELETE", f"/jobs/{job['id']}")
+
+
+def test_the_same_request_twice_is_one_job(client):
+    first = ask(client, request_id="order-1", source="tv", start=True).json
+    again = ask(client, request_id="order-1", source="tv", start=True)
+    other = ask(client, request_id="order-1", source="bot").json
+
+    assert again.status == 201
+    assert again.json["id"] == first["id"]
+    assert other["id"] != first["id"], "another caller's numbers are its own"
+    assert ended(client, first["id"])["status"] == "done"
+    client.request("DELETE", f"/jobs/{other['id']}")
+
+
+def test_the_same_request_twice_at_once_is_one_job(client):
+    made = []
+    workers = [
+        threading.Thread(target=lambda: made.append(ask(client, request_id="at-once").json["id"]))
+        for _ in range(6)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=30)
+
+    assert len(made) == 6
+    assert len(set(made)) == 1
+    client.request("DELETE", f"/jobs/{made[0]}")
+
+
+@pytest.mark.parametrize(
+    ("fields", "named"),
+    [
+        ({"effrot": "low"}, "effrot"),
+        ({"start": "false"}, "start"),
+        ({"chat": 1}, "chat"),
+        ({"request_id": ""}, "request_id"),
+        ({"request_id": 7}, "request_id"),
+    ],
+)
+def test_a_slip_in_the_request_is_named_rather_than_ignored(client, fields, named):
+    answer = ask(client, **fields)
+
+    assert answer.status == 400
+    assert named in answer.json["error"]
+
+
+def test_a_stopped_job_can_be_told_from_a_failed_one(client, stub_behaviour):
+    stub_behaviour("STUB_SLEEP", "30")
+    running = ask(client, start=True).json["id"]
+    wait_until(lambda: client.get(f"/jobs/{running}").json["status"] == "running")
+    waiting = ask(client, start=True).json["id"]
+
+    for job_id in (waiting, running):
+        client.request("POST", f"/jobs/{job_id}/cancel")
+        job = ended(client, job_id)
+        assert (job["status"], job["cancelled"]) == ("failed", True)
+
+    stub_behaviour("STUB_SLEEP", "0")
+    stub_behaviour("STUB_FAIL", "1")
+    job = ended(client, ask(client, start=True).json["id"])
+    assert (job["status"], job["cancelled"]) == ("failed", False)
+
+
+def test_the_list_of_jobs_can_be_narrowed(client):
+    ids = [ask(client, source=source).json["id"] for source in ("lists-a", "lists-b", "lists-a")]
+
+    def listed(query):
+        return [job["id"] for job in client.get(f"/jobs?{query}").json["jobs"]]
+
+    assert listed("source=lists-a") == [ids[2], ids[0]]
+    assert listed("source=lists-a&limit=1") == [ids[2]]
+    assert listed("source=lists-a&status=done") == []
+    assert listed("source=lists-a&agent=antigravity") == []
+    assert set(ids) <= set(listed("status=created&agent=claude"))
+    assert client.get("/jobs?limit=0").status == 400
+    for job_id in ids:
+        client.request("DELETE", f"/jobs/{job_id}")
+
+
+def test_the_conversations_of_either_agent_can_be_listed(addon, client):
+    shown = addon.console_agent()
+
+    for agent in ("claude", "antigravity"):
+        assert client.get(f"/chat/sessions?agent={agent}").json["agent"] == agent
+    assert client.get("/chat/sessions").json["agent"] == shown == addon.console_agent()

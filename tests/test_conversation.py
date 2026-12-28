@@ -1,6 +1,7 @@
 """The console's side of the add-on: one conversation with Claude, over HTTP."""
 
 import json
+import uuid
 
 import pytest
 from conftest import wait_until
@@ -737,3 +738,23 @@ def test_the_transcript_is_cut_back_to_the_last_thing_the_user_said(
     assert any(job.get("partial") for job in mid_run["pending"]), "and it is there"
 
     client.send_json("POST", f"/jobs/{turn['id']}/cancel")
+
+
+@pytest.mark.parametrize("agent", ["claude", "antigravity"])
+def test_a_conversation_its_agent_has_deleted_gives_way_to_a_new_one(addon, client, agent):
+    before = addon.console_agent()
+    gone = str(uuid.uuid4())
+    addon.set_console_agent(agent)
+    addon.set_current_session(gone)
+
+    sent = client.send_json("POST", "/chat", {"prompt": "still there?"}).json
+    done = wait_until(
+        lambda: (
+            (job := client.get(f"/jobs/{sent['id']}").json)["status"] in {"done", "failed"} and job
+        )
+    )
+    current = addon.current_session()
+    addon.set_console_agent(before)
+
+    assert done["status"] == "done", done["error"]
+    assert current == done["session_id"] != gone

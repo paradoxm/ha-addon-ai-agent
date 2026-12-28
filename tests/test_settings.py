@@ -174,3 +174,27 @@ def test_a_settings_file_that_cannot_be_written_does_not_cost_the_turn(addon, cl
 
     job = create_job(client, "despite the settings", start=True)
     wait_for_status(client, job["id"], "done")
+
+
+# --------------------------------------------------------------------------- #
+# a file with a typo in it
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("broken", ['{"permissions": {"deny": ["Bash(rm *)"]},}', "[]"])
+def test_a_broken_file_is_reported_and_never_written_over(addon, client, synced, broken):
+    path = addon.agent_claude.SETTINGS_PATH
+    path.write_text(broken)
+
+    assert addon.agent_claude.keep_synced_plugins_off() == []
+    answer = client.get("/settings?agent=claude")
+
+    assert path.read_text() == broken
+    assert answer.status == 409
+    assert str(path) in answer.json["error"]
+
+
+def test_no_file_yet_is_no_settings(addon, client, synced):
+    addon.agent_claude.SETTINGS_PATH.unlink()
+
+    assert client.get("/settings?agent=claude").json["settings"] == {}

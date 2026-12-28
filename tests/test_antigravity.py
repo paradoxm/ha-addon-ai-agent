@@ -639,3 +639,16 @@ def test_each_agent_has_its_own_files_and_settings(addon, client):
     assert saved.status == 200
     assert client.get(f"/settings{AGY}").json["path"] == str(addon.agent_antigravity.SETTINGS_PATH)
     addon.agent_antigravity.SETTINGS_PATH.unlink()
+
+
+def test_broken_settings_refuse_the_turn_rather_than_lose_its_rules(addon, client, tmp_path):
+    path = addon.agent_antigravity.SETTINGS_PATH
+    before = path.read_text() if path.exists() else None
+    path.write_text('{"permissions": {"deny": ["command(rm)"]},}')
+    try:
+        job = ask(client)
+    finally:
+        path.unlink() if before is None else path.write_text(before)
+
+    assert job["status"] == "failed"
+    assert str(path) in job["error"]

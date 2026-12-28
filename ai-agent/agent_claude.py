@@ -38,6 +38,7 @@ from common import (
     mcp_summary,
     mcp_transport,
     read_json,
+    read_object,
     safe_name,
     tool_target,
     write_json,
@@ -217,7 +218,11 @@ def keep_synced_plugins_off() -> list[str]:
     if SYNCED_PLUGINS:
         return []
     with SETTINGS_LOCK:
-        settings = read_json(SETTINGS_PATH, {}) or {}
+        try:
+            settings = read_object(SETTINGS_PATH)
+        except ApiError as exc:
+            print(f"[api] synced plugins left as they are: {exc.message}", flush=True)
+            return []
         enabled = settings.get("enabledPlugins")
         enabled = enabled if isinstance(enabled, dict) else {}
         new = sorted(synced_plugin_ids() - set(enabled))

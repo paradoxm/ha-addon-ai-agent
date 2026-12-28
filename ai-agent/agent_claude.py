@@ -1160,7 +1160,7 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
 
 def takes_messages(job: dict) -> bool:
     """Not a turn that only talks, which is over in seconds, nor a command of the CLI's own."""
-    return not job.get("lean") and not job.get("command")
+    return not job.get("command") and bool(job.get("tools") or not job.get("lean"))
 
 
 def message_line(text: str, message_id: str) -> str:

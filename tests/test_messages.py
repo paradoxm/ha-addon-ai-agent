@@ -96,6 +96,31 @@ def test_a_job_that_is_just_ending_or_being_stopped_says_so(addon, client, stub_
     assert (stopped["cancelled"], stopped["messages"][0]["heard"]) == (True, False)
 
 
+def test_a_lean_job_with_tools_takes_a_message_and_the_file_it_speaks_of(client, stub_behaviour):
+    stub_behaviour("STUB_SLEEP", "2")
+    stub_behaviour("STUB_TOOLS", "1")
+    asked = {
+        "prompt": "draw {job_dir}/in/a.html",
+        "lean": True,
+        "tools": ["Read", "Write", "Edit", "Glob", "Grep"],
+        "permission_mode": "acceptEdits",
+        "system_prompt": "You draw dashboards.",
+        "source": "dashboard",
+    }
+    job_id = client.send_json("POST", "/jobs", asked).json["id"]
+    files = f"/jobs/{job_id}/files"
+    assert client.request("PUT", f"{files}/a.html", body=b"<p>").status == 201
+    client.send_json("POST", f"/jobs/{job_id}/start")
+    wait_until(lambda: client.get(f"/jobs/{job_id}").json.get("activity"))
+
+    assert client.request("PUT", f"{files}/b.png", body=b"png").status == 201
+    assert say(client, job_id, "like b.png").status == 200
+
+    done = reach(client, job_id, "done", "failed")
+    assert (done["status"], done["messages"][0]["heard"]) == ("done", True)
+    assert done["result"].endswith("and to: like b.png")
+
+
 @pytest.mark.parametrize("fields", [{"agent": "antigravity"}, {"lean": True}])
 def test_what_cannot_be_told_more_says_so(client, stub_behaviour, fields):
     stub_behaviour("STUB_SLEEP", "1")

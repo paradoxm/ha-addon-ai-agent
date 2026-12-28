@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1
+
+- A `lean` job that names its `tools` can be told more while it runs, like any other.
+
 ## 1.6.0
 
 - **Say more to an agent that is already working.** A message sent in the console while Claude

@@ -423,7 +423,7 @@ it is `failed`. `messages` in the job lists them, and `heard` says which the age
 `request_id`: when its answer is lost, look in `messages` before sending again.
 
 It is refused with `409` and a `code`: `not_running` when the job has ended, is just ending or is
-being stopped, and `not_supported` for Antigravity, a `lean` job and `/compact`. After either,
+being stopped, and `not_supported` for Antigravity, a `lean` job without `tools` and `/compact`. After either,
 send the message as the next turn. A job may still be `running` for a while after it stopped
 taking messages, when it left work in the background.
 

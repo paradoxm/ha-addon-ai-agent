@@ -358,3 +358,18 @@ test("choosing something from the menu puts it away", async () => {
 
     page.close();
 });
+
+test("a first install does not name a version there never was", async () => {
+    const page = await bootConsole({
+        health: {
+            ...HEALTH,
+            update: {
+                status: "done", changed: true, previous: null, installed: "2.1.358",
+                finished_at: "2026-12-27T18:38:22+00:00",
+            },
+        },
+    });
+
+    assert.match(page.text("#update-text"), /^Installed 2\.1\.358 at /);
+    page.close();
+});

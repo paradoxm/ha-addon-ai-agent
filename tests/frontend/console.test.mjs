@@ -718,3 +718,82 @@ test("shows the time of a message on Home Assistant's clock", async () => {
 
     page.close();
 });
+
+test("a running turn leaves alone what has not changed", async () => {
+    const streaming = {
+        ...CHAT,
+        session: "abcdef12-0000-4000-8000-000000000000",
+        turns: [
+            { role: "user", text: "first", at: "2026-08-12T10:00:00Z" },
+            { role: "assistant", text: "an answer to copy", at: "2026-08-12T10:00:01Z" },
+            { role: "user", text: "second", at: "2026-08-12T10:01:00Z" },
+        ],
+        pending: [
+            { id: "job1", status: "running", prompt: "second", partial: "" },
+            { id: "job2", status: "queued", prompt: "third" },
+        ],
+    };
+    const page = await bootConsole({ chat: () => streaming });
+    const before = page.$$(".turn");
+    const remove = page.$(".queued button");
+    const cancel = page.$(".turn--working button");
+    cancel.focus();
+    assert.equal(page.$$(".turn__body--working span").length, 3);
+
+    streaming.pending[0].partial = "words so far";
+    await page.tick();
+
+    assert.match(page.text(".turn--working .turn__body"), /words so far/);
+    assert.deepEqual(page.$$(".turn"), before);
+    assert.equal(page.document.activeElement, cancel);
+    assert.equal(page.$(".queued button"), remove);
+
+    streaming.turns.push({ role: "assistant", text: "all of it", at: "2026-08-12T10:02:00Z" });
+    streaming.pending = [];
+    await page.tick();
+
+    assert.deepEqual(page.$$(".turn__body").map((body) => body.textContent),
+                     ["first", "an answer to copy", "second", "all of it"]);
+    assert.equal(page.$$(".turn")[1], before[1]);
+
+    page.close();
+});
+
+test("the end of the conversation is in sight after the rows below it have grown", async () => {
+    const page = await bootConsole();
+    const view = page.id("transcript");
+    const seen = [];
+    Object.defineProperty(view, "scrollTop", {
+        configurable: true, get: () => 0, set: () => { seen.push(page.id("contextbar").hidden); },
+    });
+    page.routes.chat = {
+        ...CHAT,
+        failed: { id: "j", prompt: "x", error: "no luck" },
+        notices: [{ kind: "tool_error", text: "denied", at: "2026-08-12T10:00:00Z" }],
+    };
+
+    await page.click(page.id("new-chat"));
+
+    assert.equal(seen.at(-1), false, "the notices row was there before the scroll");
+    page.close();
+});
+
+test("the second half of a double tap does not delete a conversation", async () => {
+    const page = await openHistory();
+    const drop = page.$$(".session__act.icon--danger")[0];
+    const tap = async (detail) => {
+        drop.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true, detail }));
+        await page.settle();
+    };
+
+    await tap(1);
+    await tap(2);
+
+    assert.match(drop.textContent, /delete\?/);
+    assert.match(drop.getAttribute("aria-label"), /no undo/);
+    assert.ok(!page.requests.some(({ method }) => method === "DELETE"));
+
+    await tap(1);
+    assert.ok(page.requests.some(({ method }) => method === "DELETE"));
+    page.close();
+});

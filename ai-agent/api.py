@@ -33,6 +33,7 @@ import functools
 import hmac
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -81,6 +82,8 @@ from common import (
 )
 
 PORT = 7682
+# How long one request may wait for a job to end.
+MAX_WAIT_SEC = 60
 READ_AT_START = ("settings", "files", "mcp", "skills")
 
 
@@ -621,6 +624,27 @@ def update_job(job_id: str, **fields) -> dict:
         return job
 
 
+def wait_for_job(job_id: str, seconds: float) -> dict:
+    """The job once it has ended, or as it stands when the time is up."""
+    until = time.monotonic() + seconds
+    while True:
+        job = read_job(job_id)
+        left = until - time.monotonic()
+        if job.get("status") in TERMINAL_STATUSES or left <= 0:
+            return job
+        time.sleep(min(0.05, left))
+
+
+def number_in(query: dict, name: str, low: int, high: int) -> int | None:
+    """A whole number out of the address, None when it is not there."""
+    if name not in query:
+        return None
+    text = query[name][0]
+    if not re.fullmatch(r"[0-9]{1,6}", text) or not low <= int(text) <= high:
+        raise ApiError(400, f"{name} must be a whole number from {low} to {high}")
+    return int(text)
+
+
 def list_jobs() -> list:
     """Newest first, skipping anything unreadable.
 
@@ -695,7 +719,53 @@ def read_stream(agent: str, reader: str, folder: Path, size: int) -> Any:
     return getattr(AGENTS[agent], reader)(folder)
 
 
+# What a request for a job may say. Anything else is a slip of the pen, and is named as one
+# rather than ignored.
+JOB_FIELDS = {
+    "agent",
+    "chat",
+    "command",
+    "effort",
+    "lean",
+    "model",
+    "permission_mode",
+    "prompt",
+    "request_id",
+    "resume",
+    "source",
+    "start",
+    "system_prompt",
+    "title",
+    "tools",
+}
+# Held from looking for a repeated request to writing its job, or two of them would both miss.
+REPEAT_LOCK = threading.Lock()
+
+
 def create_job(payload: dict) -> dict:
+    """A new job, or the one this very request made before its answer was lost on the way."""
+    unknown = sorted(set(payload) - JOB_FIELDS)
+    if unknown:
+        raise ApiError(
+            400, f"unknown {', '.join(unknown)}; a job has {', '.join(sorted(JOB_FIELDS))}"
+        )
+    for flag in ("chat", "start"):
+        if not isinstance(payload.get(flag, False), bool):
+            raise ApiError(400, f"{flag} must be true or false")
+    request_id = payload.get("request_id")
+    if request_id is None:
+        return new_job(payload)
+    if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", request_id):
+        raise ApiError(400, "request_id must be up to 100 letters, digits and . _ : -")
+    asked = (str(payload.get("source") or "console"), request_id)
+    with REPEAT_LOCK:
+        for job in list_jobs():
+            if (job.get("source"), job.get("request_id")) == asked:
+                return job
+        return new_job(payload)
+
+
+def new_job(payload: dict) -> dict:
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt:
         raise ApiError(400, "'prompt' is required")
@@ -814,6 +884,7 @@ def create_job(payload: dict) -> dict:
         "permission_mode": mode,
         "chat": chat,
         "source": source,
+        "request_id": payload.get("request_id"),
         "command": command,
         "title": title,
         "resumed_from": resume,
@@ -828,6 +899,7 @@ def create_job(payload: dict) -> dict:
         "exit_code": None,
         "result": None,
         "error": None,
+        "cancelled": False,
     }
     write_job(job)
 
@@ -850,12 +922,16 @@ def start_job(job_id: str) -> dict:
         # Refused rather than held: a caller that asked at a bad moment should hear so at
         # once and decide for itself. A reading that cannot be had lets the turn through.
         if worst and not usage.get("enough", True):
-            back = when_for_people(worst.get("resets_at"))
+            resets_at = worst.get("resets_at")
+            back = when_for_people(resets_at)
             raise ApiError(
                 429,
                 f"the plan's {worst['kind']} allowance is {worst['percent']}% used, over "
                 f"the {worst['threshold']}% this add-on is set to stop at"
                 + (f"; it resets {back}" if back else ""),
+                code="limits",
+                window=worst["kind"],
+                resets_at=resets_at,
             )
     # One lock across read-check-write: without it two concurrent starts both saw
     # "created" and the job was enqueued — and run — twice.
@@ -1068,6 +1144,7 @@ def run_job(job_id: str) -> None:
         if cancelled:
             job["status"] = "failed"
             job["error"] = "stopped"
+            job["cancelled"] = True
             # Whatever had been said before the stop is worth keeping.
             job["result"] = (agent.stream_text(bookkeeping) or "")[:MAX_RESULT_CHARS] or None
         elif failed:
@@ -1398,6 +1475,7 @@ def cancel_job(job_id: str) -> dict:
                 job = read_job(job_id)
                 job["status"] = "failed"
                 job["error"] = "stopped before it started"
+                job["cancelled"] = True
                 job["finished_at"] = now()
                 write_job(job)
             print(f"[api] job {job_id} dropped from the queue", flush=True)
@@ -1953,6 +2031,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         if status >= 400:
             self.send_header("Connection", "close")
+        back = parse_when(payload.get("resets_at")) if status == 429 else None
+        if back:
+            seconds = (back - datetime.now(UTC)).total_seconds()
+            self.send_header("Retry-After", str(max(1, math.ceil(seconds))))
         if filename:
             # Both forms: the ASCII one for anything old, and RFC 5987 so a name with
             # spaces or Cyrillic in it survives the trip. Without the second, a file
@@ -2180,12 +2262,13 @@ class Handler(BaseHTTPRequestHandler):
             )
 
         if parts == ["chat", "sessions"] and method == "GET":
+            shown = name if asked else console_agent()
             return self._send(
                 200,
                 {
-                    "agent": console_agent(),
-                    "sessions": AGENTS[console_agent()].list_sessions(),
-                    "current": current_session(),
+                    "agent": shown,
+                    "sessions": AGENTS[shown].list_sessions(),
+                    "current": current_session(shown),
                 },
             )
 
@@ -2276,13 +2359,20 @@ class Handler(BaseHTTPRequestHandler):
 
         if parts == ["jobs"]:
             if method == "GET":
-                return self._send(200, {"jobs": list_jobs()})
+                limit = number_in(query, "limit", 1, 1000)
+                wanted = {key: query[key] for key in ("status", "source", "agent") if key in query}
+                jobs = [
+                    job
+                    for job in list_jobs()
+                    if all(job.get(key) in values for key, values in wanted.items())
+                ]
+                return self._send(200, {"jobs": jobs[:limit]})
             if method == "POST":
                 return self._send(201, create_job(self._json_body()))
 
         if len(parts) == 2 and parts[0] == "jobs":
             if method == "GET":
-                job = read_job(parts[1])
+                job = wait_for_job(parts[1], number_in(query, "wait", 0, MAX_WAIT_SEC) or 0)
                 job["files"] = list_job_files(parts[1])
                 if job.get("status") == "running":
                     # So a caller polling a long run has something to show for it.
@@ -2403,7 +2493,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._handle(method)
         except ApiError as exc:
-            self._send(exc.status, {"error": exc.message})
+            self._send(exc.status, {"error": exc.message, **exc.details})
         except Exception as exc:  # noqa: BLE001 - never drop the connection silently
             self.log_message("unhandled %s: %s", type(exc).__name__, exc)
             self._send(500, {"error": f"{type(exc).__name__}: {exc}"})

@@ -179,10 +179,14 @@ def check_job(job: dict) -> None:
     """Refuse at once what the turn would only trip over once it ran."""
     tool_names(job.get("tools") or [])
     if not (installed_version() or installed_version(force=True)):
-        raise ApiError(503, f"{NAME} is not installed yet; see its update in the console")
+        raise ApiError(
+            503, f"{NAME} is not installed yet; see its update in the console", code="not_installed"
+        )
     if not signed_in():
         raise ApiError(
-            503, f"{NAME} is not signed in: open its terminal and run `{HINTS['sign_in']}`"
+            503,
+            f"{NAME} is not signed in: open its terminal and run `{HINTS['sign_in']}`",
+            code="not_signed_in",
         )
     model, effort = job.get("model") or NO_MODEL, job.get("effort")
     if model == NO_MODEL:

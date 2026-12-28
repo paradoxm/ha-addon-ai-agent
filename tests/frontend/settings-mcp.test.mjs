@@ -263,3 +263,83 @@ test("a file too large for the editor says to use the terminal", async () => {
 
     page.close();
 });
+
+test("text that is not saved yet survives another tab and a closed sheet", async () => {
+    const page = await openTab("tab-memory", {
+        "files/memory": { path: "/data/CLAUDE.md", exists: true, text: "as it was" },
+        mcp: SERVERS,
+    });
+    const text = page.id("memory-text");
+    text.value = "my new rules";
+
+    await page.click(page.id("tab-mcp"));
+    await page.click(page.id("tab-memory"));
+    assert.equal(text.value, "my new rules");
+    assert.match(page.text("#memory-status"), /not saved/);
+
+    await page.press(page.document.body, "Escape");
+    await page.click(page.id("settings-open"));
+    await page.click(page.id("tab-memory"));
+    assert.equal(text.value, "my new rules");
+
+    await page.click(page.id("memory-reload"));
+    assert.equal(text.value, "as it was", "reload is how to let it go");
+
+    page.close();
+});
+
+test("a saved text is read anew the next time", async () => {
+    const page = await openTab("tab-memory", {
+        "files/memory": { path: "/data/CLAUDE.md", exists: true, text: "as it was" },
+    });
+    page.id("memory-text").value = "mine";
+    await page.click(page.id("memory-save"));
+    page.routes["files/memory"] = { path: "/data/CLAUDE.md", exists: true, text: "theirs" };
+
+    await page.click(page.id("tab-memory"));
+
+    assert.equal(page.id("memory-text").value, "theirs");
+    page.close();
+});
+
+test("an error is shown in the sheet it belongs to, until something works", async () => {
+    const page = await openTab("tab-mcp", {
+        mcp: SERVERS,
+        "mcp/playwright": new Error("the CLI would not"),
+        "mcp/homeassistant": { enabled: false },
+    });
+    const flip = async (name) => {
+        const input = page.$$(".mcp").find((row) => row.textContent.includes(name))
+            .querySelector("input");
+        input.checked = false;
+        input.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+        await page.settle();
+    };
+
+    await flip("playwright");
+    assert.ok(page.id("settings-overlay").contains(page.id("error-banner")));
+    assert.equal(page.id("error-banner").hidden, false);
+
+    await flip("homeassistant");
+    assert.equal(page.id("error-banner").hidden, true);
+
+    await flip("playwright");
+    await page.click(page.id("settings-close"));
+    assert.equal(page.id("error-banner").hidden, true, "it goes with the sheet");
+
+    page.close();
+});
+
+test("what an open sheet covers is out of the keyboard's reach", async () => {
+    const page = await bootConsole();
+
+    await page.click(page.id("settings-open"));
+    assert.equal(page.document.activeElement.id, "tab-usage");
+    assert.ok(page.$("main").hasAttribute("inert") && page.$("header").hasAttribute("inert"));
+
+    await page.press(page.document.body, "Escape");
+    assert.equal(page.document.activeElement.id, "settings-open");
+    assert.ok(!page.$("main").hasAttribute("inert") && !page.$("header").hasAttribute("inert"));
+
+    page.close();
+});

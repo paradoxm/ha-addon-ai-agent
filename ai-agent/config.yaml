@@ -1,6 +1,6 @@
 ---
 name: AI Agent
-version: "1.6.1"
+version: "1.7.0"
 slug: ai_agent
 description: >-
   Claude Code and Google Antigravity side by side, with one console for talking to
@@ -31,7 +31,7 @@ backup_exclude:
 ports:
   7682/tcp: null
 ports_description:
-  7682/tcp: HTTP API for other add-ons. Only listens when api_token is set.
+  7682/tcp: HTTP API for other add-ons. Asks for the api_token from the configuration.
 options:
   default_agent: antigravity
   claude_model: default
@@ -52,6 +52,10 @@ options:
   auto_update: true
   update_channel: latest
 schema:
+  # First, as the one value somebody comes here to copy. Made at a start that finds none.
+  # No default in `options` on purpose: giving an optional value a default makes
+  # it required again.
+  api_token: password?
   # Who answers a request that names no agent.
   default_agent: list(antigravity|claude)
   # default is not a model but the absence of one: no --model, so the CLI picks the
@@ -68,9 +72,6 @@ schema:
   antigravity_effort: list(low|medium|high|xhigh|max)
   antigravity_permission_mode: list(default|accept-edits|plan)
   antigravity_allow_commands: bool?
-  # No default in `options` on purpose: giving an optional value a default makes
-  # it required again.
-  api_token: password?
   timeout_minutes: int(5,720)
   # Turns of different conversations run side by side, up to this many; one conversation
   # still takes its turns in order. Each turn is a CLI process of a few hundred megabytes.

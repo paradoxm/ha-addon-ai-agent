@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0
+
+- **The API token makes itself.** At a start without one the add-on makes a token and saves it
+  in its configuration, now as the first field, ready to be copied. Before, you had to invent
+  one. Empty the field and restart for a new one. A token you have set stays as it is.
+- An add-on that ran without a token gets one too, so other add-ons that know it can use the API.
+  Your network still cannot, until you map port 7682.
+
 ## 1.6.1
 
 - A `lean` job that names its `tools` can be told more while it runs, like any other.

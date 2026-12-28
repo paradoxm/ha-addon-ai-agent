@@ -35,6 +35,7 @@ import io
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -84,6 +85,7 @@ from common import (
 PORT = 7682
 # How long one request may wait for a job to end.
 MAX_WAIT_SEC = 60
+MAX_MESSAGE_CHARS = 100_000
 READ_AT_START = ("settings", "files", "mcp", "skills")
 
 
@@ -513,6 +515,32 @@ class Turn:
         self.job_id = job_id
         self.proc: subprocess.Popen | None = None
         self.paused_at: float | None = None
+        # What is said to it while it runs. Its stdin stays open until it has answered the
+        # last message it was sent, and `open` says whether another would still be read.
+        self.lock = threading.Lock()
+        self.open = False
+        self.mail: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        self.sent: list[str] = []
+        self.heard: set[str] = set()
+
+    def say(self, message_id: str, line: str) -> bool:
+        with self.lock:
+            if self.open:
+                self.sent.append(message_id)
+                self.mail.put(line.encode())
+            return self.open
+
+    def unheard(self) -> list[str]:
+        return [message_id for message_id in self.sent if message_id not in self.heard]
+
+    def hang_up(self, *, whatever: bool = False) -> bool:
+        """Nothing more is said to it. Not while it has a message to read yet, unless forced."""
+        with self.lock:
+            if self.unheard() and not whatever:
+                return False
+            self.open = False
+            self.mail.put(None)
+            return True
 
 
 # Everything below is read and written under SLOTS, and a worker waits on it for a slot.
@@ -765,6 +793,10 @@ def create_job(payload: dict) -> dict:
         return new_job(payload)
 
 
+def in_its_place(text: str, job_id: str) -> str:
+    return text.replace("{job_dir}", str(job_dir(job_id))).replace("{job_id}", job_id)
+
+
 def new_job(payload: dict) -> dict:
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt:
@@ -872,7 +904,7 @@ def new_job(payload: dict) -> dict:
     # A prompt is written before the job exists, so a caller that needs to name the
     # job's own directory — "the uploads are in there, put the archive next to them" —
     # has nothing to name it with. These two stand in for it.
-    prompt = prompt.replace("{job_dir}", str(folder)).replace("{job_id}", job_id)
+    prompt = in_its_place(prompt, job_id)
 
     job = {
         "id": job_id,
@@ -888,6 +920,7 @@ def new_job(payload: dict) -> dict:
         "command": command,
         "title": title,
         "resumed_from": resume,
+        "messages": [],
         "lean": lean,
         "system_prompt": system_prompt,
         "tools": tools,
@@ -969,10 +1002,36 @@ def start_turn(
         )
 
 
-def feed(stdin: IO[bytes], prompt: bytes) -> None:
-    """Hand the prompt over. A CLI that ends without reading it says why in its output."""
+def feed(stdin: IO[bytes], prompt: bytes, mail: "queue.SimpleQueue[bytes | None]") -> None:
+    """Hand the prompt over, and whatever is said after it. A CLI that ends without reading
+    it says why in its output."""
     with contextlib.suppress(OSError), stdin:
-        stdin.write(prompt)
+        line: bytes | None = prompt
+        while line is not None:
+            stdin.write(line)
+            stdin.flush()
+            line = mail.get()
+
+
+def listen(turn: Turn, process: subprocess.Popen, log: IO[bytes]) -> None:
+    """Follow the output until every message has been read and answered, then hang up."""
+    agent = AGENTS[turn.agent]
+    rest = b""
+    with log:
+        while True:
+            over = process.poll() is not None
+            chunk = log.read()
+            *lines, rest = (rest + chunk).split(b"\n")
+            for line in lines:
+                sign = agent.message_sign(line)
+                if sign:
+                    turn.heard.add(sign)
+                elif sign == "" and turn.hang_up():
+                    return
+            if over:
+                return
+            if not chunk:
+                time.sleep(0.05)
 
 
 def run_turn(
@@ -1010,6 +1069,7 @@ def run_turn(
     turn = turn or Turn()
     agent = AGENTS[turn.agent]
     written = prompt.encode()
+    listener: threading.Thread | None = None
     process = start_turn(agent, workdir, bookkeeping, argv, waiting)
     turn.proc = process
     try:
@@ -1019,15 +1079,27 @@ def run_turn(
         # On a thread of its own: a prompt longer than the pipe holds waits for the CLI to
         # read it, and the timeout below has to count meanwhile.
         if process.stdin is not None:
-            threading.Thread(target=feed, args=(process.stdin, written), daemon=True).start()
+            args = (process.stdin, written, turn.mail)
+            threading.Thread(target=feed, args=args, daemon=True).start()
+        if turn.open:
+            with agent.ACCOUNT.acting():
+                log = open(bookkeeping / "stream.jsonl", "rb")  # noqa: SIM115 - closed by listen
+            listener = threading.Thread(target=listen, args=(turn, process, log), daemon=True)
+            listener.start()
+        else:
+            turn.hang_up()
         # Waited for a second at a time rather than in one call, so that a frozen
         # run does not burn its own timeout while it is frozen.
         deadline = time.monotonic() + TIMEOUT_SEC
         while True:
             try:
-                return process.wait(timeout=1)
+                returncode = process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 pass
+            else:
+                if listener:
+                    listener.join(timeout=10)
+                return returncode
             # Asked for every second until it can be answered, which is the first
             # line the CLI writes; after that there is nothing left to look for.
             if on_session is not None:
@@ -1044,6 +1116,7 @@ def run_turn(
         if process.poll() is None:
             kill_tree(process, signal.SIGKILL)
             process.wait()
+        turn.hang_up(whatever=True)
         turn.proc = None
         turn.paused_at = None
 
@@ -1060,15 +1133,23 @@ def kill_tree(process: subprocess.Popen, sig: int) -> None:
 
 def run_job(job_id: str) -> None:
     bookkeeping = JOBS_DIR / job_id
-    job = read_job(job_id)
+    turn = turn_of(job_id) or Turn(job_id=job_id)
+    # One lock with add_message: what was said before this is in the record, and what is said
+    # after it goes to the turn.
+    with JOB_LOCK:
+        job = read_job(job_id)
+        job["status"] = "running"
+        job["started_at"] = now()
+        write_job(job)
+        speaker = AGENTS[agent_of(job)]
+        turn.open = speaker.takes_messages(job)
+        for message in job.get("messages") or []:
+            turn.say(message["id"], speaker.message_line(message["text"], message["id"]))
     # Chat turns all share one directory so that --resume finds the conversation;
     # a one-off job gets its own, which is also where its outputs land.
     name = agent_of(job)
     agent = AGENTS[name]
     workdir = agent.ACCOUNT.chat_dir if job.get("chat") else bookkeeping
-    job["status"] = "running"
-    job["started_at"] = now()
-    write_job(job)
     # Still open only for a message sent before the conversation had an id: it continues
     # the one the previous turn created.
     #
@@ -1123,7 +1204,7 @@ def run_job(job_id: str) -> None:
             stdin,
             agent.stream_session,
             publish,
-            turn_of(job_id),
+            turn,
             waiting,
         )
         job["exit_code"] = returncode
@@ -1140,6 +1221,8 @@ def run_job(job_id: str) -> None:
         failed = (
             cancelled or returncode != 0 or (isinstance(payload, dict) and payload.get("is_error"))
         )
+        # Somebody was told it had been passed on, so it may not go missing in silence.
+        unheard = not failed and turn.unheard()
 
         if cancelled:
             job["status"] = "failed"
@@ -1155,7 +1238,9 @@ def run_job(job_id: str) -> None:
                 -MAX_ERROR_CHARS:
             ]
         else:
-            job["status"] = "done"
+            job["status"] = "failed" if unheard else "done"
+            if unheard:
+                job["error"] = "it ended before it had read every message sent to it"
             job["result"] = (message or "")[:MAX_RESULT_CHARS] or None
 
         if isinstance(payload, dict):
@@ -1194,6 +1279,7 @@ def run_job(job_id: str) -> None:
         job["status"] = "failed"
         job["error"] = exc.message if isinstance(exc, ApiError) else f"{type(exc).__name__}: {exc}"
 
+    turn.hang_up(whatever=True)
     with contextlib.suppress(OSError):
         agent.after_turn(job, workdir)
     CANCELLED.discard(job_id)
@@ -1205,6 +1291,7 @@ def run_job(job_id: str) -> None:
     # ran, and whichever of the two writes second must not undo the other's decision.
     ready.note(job, job.get("session_id") if job["status"] == "done" else None)
     with JOB_LOCK:
+        job["messages"] = messages_of(read_job(job_id), turn)
         write_job(job)
     print(f"[api] job {job_id} {job['status']}", flush=True)
 
@@ -1457,6 +1544,84 @@ def limit_watch() -> None:
         while slept < wait and watching == turns_running():
             time.sleep(min(WATCH_IDLE_SEC, wait - slept))
             slept += WATCH_IDLE_SEC
+
+
+def messages_of(job: dict, turn: Turn | None) -> list[dict]:
+    """What was said to it after the prompt, and whether the agent has read it."""
+    messages = job.get("messages") or []
+    if turn is None:
+        return messages
+    return [{**message, "heard": message["id"] in turn.heard} for message in messages]
+
+
+def add_message(job_id: str, text) -> dict:
+    """Say something more to a job that has not ended. What is accepted here is answered."""
+    if not isinstance(text, str) or not text.strip():
+        raise ApiError(400, "'text' is required")
+    if len(text) > MAX_MESSAGE_CHARS:
+        raise ApiError(413, f"a message must be under {MAX_MESSAGE_CHARS} characters")
+    with JOB_LOCK:
+        job = read_job(job_id)
+        agent = AGENTS[agent_of(job)]
+        status = job.get("status")
+        if status in TERMINAL_STATUSES or job_id in CANCELLED:
+            raise ApiError(409, "the job has ended or is being stopped", code="not_running")
+        if not agent.takes_messages(job):
+            raise ApiError(
+                409, f"{agent.NAME} cannot be told more during this job", code="not_supported"
+            )
+        message: dict[str, Any] = {
+            "id": str(uuid.uuid4()),
+            "text": in_its_place(text.strip(), job_id),
+            "at": now(),
+            "heard": False,
+        }
+        if status == "running":
+            # Without SLOTS, which cancel_job holds while it waits for JOB_LOCK.
+            turn = RUNNING.get(job_id)
+            line = agent.message_line(message["text"], message["id"])
+            if turn is None or not turn.say(message["id"], line):
+                raise ApiError(409, "the job is just ending", code="not_running")
+        job["messages"] = [*(job.get("messages") or []), message]
+        write_job(job)
+    return {"job": job_id, "status": status, "message": message}
+
+
+def say_in_chat(payload: dict) -> dict | None:
+    """The console's message, said to the turn it is watching if that one can still take it.
+
+    None when it has to be a turn of its own: nothing runs, something else waits already, or it
+    is to be answered by another model or in another mode.
+    """
+    if set(payload) - {"prompt", "agent", "model", "effort", "permission_mode", "chat", "start"}:
+        return None
+    name = agent_named(payload.get("agent") or console_agent())
+    agent = AGENTS[name]
+    waiting = [
+        job
+        for job in list_jobs()
+        if is_consoles(job) and agent_of(job) == name and job.get("status") not in TERMINAL_STATUSES
+    ]
+    if len(waiting) != 1 or waiting[0]["status"] != "running":
+        return None
+    job = waiting[0]
+    mode = payload.get("permission_mode") or agent.DEFAULT_PERMISSION_MODE
+    asked = (
+        payload.get("model") or agent.DEFAULT_MODEL,
+        payload.get("effort") or agent.DEFAULT_EFFORT or None,
+        agent.PERMISSION_ALIASES.get(mode, mode),
+    )
+    if (
+        asked != (job["model"], job["effort"], job["permission_mode"])
+        or current_session(name) != job.get("resumed_from")
+        or str(payload.get("prompt") or "").strip() == "/compact"
+    ):
+        return None
+    try:
+        add_message(job["id"], payload.get("prompt"))
+    except ApiError:
+        return None
+    return read_job(job["id"])
 
 
 def cancel_job(job_id: str) -> dict:
@@ -2148,7 +2313,8 @@ class Handler(BaseHTTPRequestHandler):
                     # What the agent has said so far, so the reply appears as it is
                     # written rather than all at once at the end.
                     if job.get("status") == "running":
-                        job["partial"] = live(job, "stream_text")
+                        job["partial"] = live(job, "stream_tail")
+                        job["messages"] = messages_of(job, turn_of(job["id"]))
                         # A frozen turn looks exactly like a working one otherwise, and
                         # the console would show a spinner for hours with no way out.
                         job["paused"] = is_paused(job["id"])
@@ -2190,7 +2356,7 @@ class Handler(BaseHTTPRequestHandler):
                 payload = self._json_body()
                 payload["chat"] = True
                 payload["start"] = True
-                return self._send(201, create_job(payload))
+                return self._send(201, say_in_chat(payload) or create_job(payload))
 
         if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "cancel" and method == "POST":
             return self._send(200, cancel_job(parts[1]))
@@ -2378,6 +2544,7 @@ class Handler(BaseHTTPRequestHandler):
                     # So a caller polling a long run has something to show for it.
                     job["partial"] = live(job, "stream_text")
                     job["activity"] = live(job, "stream_activity")
+                    job["messages"] = messages_of(job, turn_of(parts[1]))
                     # Whether it is moving at all: a caller showing a status to somebody
                     # must not say "working" about a turn that stands frozen.
                     job["paused"] = is_paused(parts[1])
@@ -2391,6 +2558,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(409, f"job is {job['status']}; cannot delete it yet")
                 drop_job(parts[1])
                 return self._send(200, {"deleted": parts[1]})
+
+        if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "messages" and method == "POST":
+            return self._send(200, add_message(parts[1], self._json_body().get("text")))
 
         if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "start" and method == "POST":
             return self._send(200, start_job(parts[1]))
@@ -2413,8 +2583,9 @@ class Handler(BaseHTTPRequestHandler):
                     filename=path.name,
                 )
             if method == "PUT":
-                if job["status"] != "created":
-                    raise ApiError(409, f"job is already {job['status']}")
+                # While it runs too: a message to it may speak of a file that comes with it.
+                if job["status"] in TERMINAL_STATUSES:
+                    raise ApiError(409, f"job is already {job['status']}", code="not_running")
                 if not relative:
                     raise ApiError(400, "a file name is required")
                 content = self._body()

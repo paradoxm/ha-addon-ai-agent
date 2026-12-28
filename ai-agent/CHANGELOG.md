@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0
+
+- **Say more to an agent that is already working.** A message sent in the console while Claude
+  Code answers is read in that same turn, after the tool call under way, as in the terminal.
+  Antigravity cannot do that, so there it still waits for the next turn.
+- `POST /jobs/<id>/messages` does the same for a program. What is accepted is answered: `result`
+  is the reply after the last message, however late it came.
+- **Changed: `POST /chat` without a `source` may return the job already running**, when the
+  message joined it.
+- Files can be uploaded to a job until it ends, not only before it starts.
+- `partial` holds what was said since the last message the agent read.
+
 ## 1.5.1
 
 - Fixed: after the first install the console said "Updated null → …".

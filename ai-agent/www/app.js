@@ -350,7 +350,10 @@
             return `Last attempt ${state.status}: ${state.error || "no detail given"}`;
         }
         if (state.status === "done" && state.changed) {
-            return `Updated ${state.previous} → ${state.installed} at ` +
+            const what = state.previous
+                ? `Updated ${state.previous} → ${state.installed}`
+                : `Installed ${state.installed}`;
+            return `${what} at ` +
                 `${formatDate(state.finished_at)}.${pluginSummary(state.plugins)}`;
         }
         if (state.status === "done") {

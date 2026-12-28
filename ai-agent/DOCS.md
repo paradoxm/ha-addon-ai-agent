@@ -218,6 +218,7 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 
 | Option | Default | Notes |
 | --- | --- | --- |
+| `api_token` | made at the first start | What a caller of the API sends. Empty it and restart for a new one. See below. |
 | `default_agent` | `antigravity` | Who answers a request that names no agent: `antigravity` or `claude`. If that one is not signed in the request is refused; the other never steps in. |
 | `claude_model` | `default` | Default for jobs that do not name one. See below. |
 | `claude_effort` | `medium` | How long it thinks before answering: `low`, `medium`, `high`, `xhigh`, `max`. |
@@ -226,7 +227,6 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 | `antigravity_effort` | `low` | The same five levels, of which each model has its own few; one the model lacks is left out. |
 | `antigravity_permission_mode` | `accept-edits` | `accept-edits`, `default` or `plan`. See below. |
 | `antigravity_allow_commands` | `false` | Whether Antigravity may run any command without asking. See below. |
-| `api_token` | empty | Required before the API accepts traffic from the network. See below. |
 | `timeout_minutes` | `90` | A run past this is killed and the job marked failed. |
 | `synced_plugins` | `false` | Claude Code only. Plugins claude.ai syncs to the account stay disabled unless switched on by hand with `claude plugin enable <name>@synced`. `true` leaves them as they come. |
 | `max_parallel` | `5` | How many turns run at once. Different conversations run side by side; one conversation's turns still run in order. `1` is the old one-at-a-time queue. |
@@ -315,21 +315,20 @@ out from under a run; the other is not held up. The automatic check simply tries
 
 ### Reaching the API from another add-on
 
-With `api_token` empty the API binds to localhost only, under a token made up at every start
-that only nginx knows. The web UI works, the browser never holds a token, and nothing outside
-the container can connect.
-
-To let another add-on call it:
-
-1. **Invent the token yourself** and put it in the `api_token` option. Nothing
-   issues it: it is not a Home Assistant access token and not an API key of either provider,
-   just a shared secret between the caller and this add-on. Generate one with
-   `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`, or use any
-   long random string.
-2. Save the configuration and restart the add-on.
+1. Start the add-on once. It makes an `api_token` and puts it first in its **Configuration**
+   tab; reload the page if it is not there yet.
+2. Copy it. It is not a Home Assistant access token and not an API key of either provider,
+   just a secret the caller and this add-on share.
 3. Map port `7682` in the add-on's **Network** section.
 4. Call `http://<home-assistant-ip>:7682/` with
-   `Authorization: Bearer <the same value>`.
+   `Authorization: Bearer <the token>`.
+
+For a new token, empty the field, save and restart the add-on: it makes another, and the old one
+stops working. One of your own is fine too, of at least 16 characters from `A-Z a-z 0-9 . _ ~ -`.
+
+Where there is no Supervisor to save it, as in a plain Docker container, none is made: the API
+then listens on localhost only and serves the web UI, until you put an `api_token` in
+`options.json` yourself.
 
 Wherever `$TOKEN` appears below, it is that value.
 
@@ -630,8 +629,9 @@ What that does not cover:
   Switching an MCP server of Claude Code back on passes its definition, secrets included, on a
   command line for a moment.
 
-The terminals ask for no password and are reachable only through Home Assistant ingress, which is restricted to the Supervisor's address. The API is off
-the network entirely until `api_token` is set, and the token must be at least 16
+The terminals ask for no password and are reachable only through Home Assistant ingress, which is restricted to the Supervisor's address. Nothing outside
+Home Assistant reaches the API until port 7682 is mapped, and every request needs `api_token`. A
+token of your own must be at least 16
 characters from `A-Z a-z 0-9 . _ ~ -` — other characters are rejected at startup
 rather than silently mangled.
 

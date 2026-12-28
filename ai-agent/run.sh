@@ -9,13 +9,24 @@ OPTIONS=/data/options.json
 
 API_TOKEN="$(jq -r '.api_token // empty' "${OPTIONS}")"
 
+# The first start, or somebody emptied the field to have a new one. Without the Supervisor
+# there is nowhere to show it, and the add-on starts as it always did without a token.
+if [ -z "${API_TOKEN}" ] && [ -n "${SUPERVISOR_TOKEN:-}" ]; then
+    if API_TOKEN="$(python3 /make_token.py)"; then
+        bashio::log.info "Made an API token: it is in the add-on's Configuration tab."
+    else
+        API_TOKEN=""
+        bashio::log.warning "Could not save a new API token in the add-on's configuration."
+    fi
+fi
+
 # The token is substituted into nginx.conf with sed below, where '&' expands to
 # the match and '|' or a backslash aborts the substitution. Rejecting anything
 # outside a safe alphabet is the difference between a clear message here and a
 # token that silently does not match, or an add-on that will not start.
 if [ -n "${API_TOKEN}" ] && ! printf '%s' "${API_TOKEN}" | grep -qE '^[A-Za-z0-9_.~-]{16,}$'; then
     bashio::log.fatal "api_token must be at least 16 characters of A-Z a-z 0-9 . _ ~ -"
-    bashio::log.fatal "Generate one with: python3 -c \"import secrets; print(secrets.token_urlsafe(48))\""
+    bashio::log.fatal "Or empty the field and start again: the add-on makes one itself."
     exit 1
 fi
 

@@ -14,7 +14,7 @@ step() { printf '\n== %s\n' "$1"; }
 step "ruff, mypy"
 python3 -m ruff check .
 python3 -m ruff format --check .
-python3 -m mypy ai-agent/api.py tools/*.py --ignore-missing-imports
+python3 -m mypy ai-agent/api.py ai-agent/make_token.py tools/*.py --ignore-missing-imports
 
 step "shellcheck, hadolint"
 docker run --rm -v "${PWD}:/mnt:ro" koalaman/shellcheck:stable \

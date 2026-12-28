@@ -310,8 +310,21 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     agent = write_agent(job, workdir)
     if agent:
         argv += ["--agent", agent]
-    message = {"event": "user", "message": {"content": job["prompt"]}}
-    return argv, json.dumps(message, ensure_ascii=False) + "\n"
+    return argv, message_line(job["prompt"], "")
+
+
+def takes_messages(job: dict) -> bool:
+    """It runs a turn of its own for each line of stdin, so nothing reaches the one under way."""
+    return False
+
+
+def message_line(text: str, message_id: str) -> str:
+    message = {"event": "user", "message": {"content": text}}
+    return json.dumps(message, ensure_ascii=False) + "\n"
+
+
+def message_sign(line: bytes) -> str | None:
+    return None
 
 
 def after_turn(job: dict, workdir: Path) -> None:
@@ -351,6 +364,10 @@ def stream_text(bookkeeping: Path) -> str:
             index = step.get("step_index")
             said[index] = said.get(index, "") + str(step.get("text_delta") or "")
     return "\n".join(text.strip() for text in said.values() if text.strip())[:MAX_RESULT_CHARS]
+
+
+def stream_tail(bookkeeping: Path) -> str:
+    return stream_text(bookkeeping)
 
 
 def stream_activity(bookkeeping: Path) -> list:

@@ -14,6 +14,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -348,6 +350,12 @@ def read_conversation(session: str) -> tuple:
                 notices.append(notice)
                 continue
 
+            # What was said to a turn under way is kept as an attachment of it.
+            queued = record.get("attachment")
+            if isinstance(queued, dict) and queued.get("commandMode") == "prompt":
+                message = {"role": "user", "content": queued.get("prompt")}
+                record = {"type": "user", "timestamp": record.get("timestamp"), "message": message}
+
             if record.get("type") not in {"user", "assistant"}:
                 continue
             # Subagent chatter belongs to the run, not to the conversation.
@@ -566,10 +574,21 @@ def stream_text(bookkeeping: Path) -> str:
     said" could not be told from the first, and a caller showing progress had nothing to
     show. Subagents are left out — their words are their own conversation.
     """
+    return words_of(read_lines(bookkeeping / "stream.jsonl"))
+
+
+def stream_tail(bookkeeping: Path) -> str:
+    """What it has said since the last message it read: the rest is in the transcript."""
+    return words_of(read_lines(bookkeeping / "stream.jsonl"), since_message=True)
+
+
+def words_of(records: Iterable[dict], since_message: bool = False) -> str:
     said: list[str] = []
     streaming: list[str] = []
-    for record in read_lines(bookkeeping / "stream.jsonl"):
+    for record in records:
         kind = record.get("type")
+        if since_message and record.get("isReplay"):
+            said, streaming = [], []
         if kind == "stream_event":
             delta = (record.get("event") or {}).get("delta") or {}
             if delta.get("type") == "text_delta":
@@ -610,11 +629,13 @@ def stream_activity(bookkeeping: Path) -> list:
 def stream_result(bookkeeping: Path) -> dict | None:
     """The final `result` record, which carries the outcome, session and usage."""
     found = None
+    denials: list = []
+    # One for each answer: a message that came at the very end is answered after the first.
     for record in read_lines(bookkeeping / "stream.jsonl"):
         if record.get("type") == "result":
             found = record
+            denials += record.get("permission_denials") or []
     if found is not None:
-        denials = found.get("permission_denials") or []
         found["refused"] = sorted({str(denial.get("tool_name")) for denial in denials})
     return found
 
@@ -1106,6 +1127,8 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
         "--include-partial-messages",
         "--verbose",
     ]
+    if takes_messages(job):
+        argv += ["--input-format", "stream-json", "--replay-user-messages"]
     # Named last because `default` is a name for not naming one: the CLI has no such
     # model, and with the flag left off it uses whatever it recommends at the time.
     if job.get("model") and job["model"] != NO_MODEL:
@@ -1130,7 +1153,33 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
         argv += ["--resume", resume]
     # stdin rather than argv because `-p` is a boolean flag and the prompt is a
     # positional: a prompt beginning with `--` would be parsed as an option.
+    if takes_messages(job):
+        return argv, message_line(job["prompt"], str(uuid.uuid4()))
     return argv, job["prompt"]
+
+
+def takes_messages(job: dict) -> bool:
+    """Not a turn that only talks, which is over in seconds, nor a command of the CLI's own."""
+    return not job.get("lean") and not job.get("command")
+
+
+def message_line(text: str, message_id: str) -> str:
+    content = [{"type": "text", "text": text}]
+    record = {"type": "user", "uuid": message_id, "message": {"role": "user", "content": content}}
+    return json.dumps(record, ensure_ascii=False) + "\n"
+
+
+def message_sign(line: bytes) -> str | None:
+    """The CLI repeats a message the moment it gives it to the model, always before the result."""
+    if b'"isReplay"' not in line and b'"result"' not in line:
+        return None
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    if record.get("type") == "result":
+        return ""
+    return str(record.get("uuid")) if record.get("isReplay") else None
 
 
 def check_job(job: dict) -> None:

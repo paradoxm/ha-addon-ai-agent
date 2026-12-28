@@ -102,13 +102,17 @@ def test_an_upload_into_a_subfolder_is_kept(client):
     assert answer.json["path"] == "in/nested/deep.txt"
 
 
-def test_uploading_to_a_job_that_has_already_started_is_refused(client):
+def test_a_file_can_be_added_until_the_job_has_ended(client, stub_behaviour):
+    stub_behaviour("STUB_SLEEP", "2")
     job = create_job(client, start=True)
+    wait_for_status(client, job["id"], "running")
+    path = f"/jobs/{job['id']}/files/late.txt"
 
-    answer = client.request("PUT", f"/jobs/{job['id']}/files/late.txt", body=b"too late")
-
-    assert answer.status == 409
+    assert client.request("PUT", path, body=b"in time").status == 201
     wait_for_status(client, job["id"], "done")
+    answer = client.request("PUT", path, body=b"too late")
+
+    assert (answer.status, answer.json["code"]) == (409, "not_running")
 
 
 def test_starting_the_same_job_twice_is_refused(client):

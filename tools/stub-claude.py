@@ -12,6 +12,7 @@ Behaviour is steered by environment variables:
     STUB_FAIL          exit non-zero with an is_error result
     STUB_NOTICE        report a warning and a failed tool call during the turn
     STUB_TOOLS         report a couple of tool calls, as a long run would
+    STUB_DEAF          read a message sent during a turn only after its result
     STUB_API_ERROR     answer with a synthetic API error instead of a reply
     STUB_VERSION       what --version reports before anything is installed
     STUB_INSTALL_TO    what installing a channel leaves behind (default 9.9.99)
@@ -20,8 +21,10 @@ Behaviour is steered by environment variables:
 
 import json
 import os
+import queue
 import re
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -50,9 +53,41 @@ def append(session: str, record: dict) -> None:
         handle.write(json.dumps({**record, "sessionId": session}) + "\n")
 
 
-def run(argv: list) -> int:
-    prompt = sys.stdin.read().strip()
+def read_messages(inbox: queue.SimpleQueue) -> None:
+    for line in sys.stdin:
+        inbox.put(json.loads(line))
+    inbox.put(None)
 
+
+def heard(message: dict) -> str:
+    """Repeat a message the way --replay-user-messages does, and return what it says."""
+    emit({**message, "isReplay": True})
+    return message["message"]["content"][0]["text"]
+
+
+def run(argv: list) -> int:
+    """One turn, or with --input-format stream-json one after another until stdin closes."""
+    if "--input-format" not in argv:
+        return answer(argv, sys.stdin.read().strip(), queue.SimpleQueue())
+    inbox: queue.SimpleQueue = queue.SimpleQueue()
+    threading.Thread(target=read_messages, args=(inbox,), daemon=True).start()
+    code = 0
+    while code == 0 and (message := inbox.get()) is not None:
+        said = message["message"]["content"][0]["text"].strip()
+        code = answer(argv, said, inbox, message)
+        if "--resume" not in argv:
+            argv = [*argv, "--resume", SESSIONS[-1]]
+    # The thread may be waiting on stdin still, and an ordinary exit waits for it.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
+# The conversation this process is in, once it has opened one.
+SESSIONS: list = []
+
+
+def answer(argv: list, prompt: str, inbox: queue.SimpleQueue, first: dict | None = None) -> int:
     resume = None
     if "--resume" in argv:
         resume = argv[argv.index("--resume") + 1]
@@ -60,6 +95,7 @@ def run(argv: list) -> int:
             print(f"No conversation found with session ID: {resume}", file=sys.stderr)
             return 1
     session = resume or str(uuid.uuid4())
+    SESSIONS.append(session)
 
     # /rename is what writes a user-set title; /compact is a no-op that succeeds.
     rename = re.match(r"/rename\s+(.+)", prompt)
@@ -125,6 +161,8 @@ def run(argv: list) -> int:
             "capabilities": [],
         }
     )
+    if first:
+        heard(first)
     append(
         session,
         {
@@ -277,6 +315,17 @@ def run(argv: list) -> int:
         emit({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": piece}}})
         if sleep:
             time.sleep(sleep / max(len(reply.split()), 1))
+
+    # What was said meanwhile is read before the turn ends, and answered in it.
+    while not inbox.empty() and not os.environ.get("STUB_DEAF"):
+        message = inbox.get()
+        if message is None:
+            inbox.put(None)
+            break
+        said = heard(message)
+        queued = {"type": "queued_command", "prompt": message["message"]["content"]}
+        append(session, {"type": "attachment", "attachment": {**queued, "commandMode": "prompt"}})
+        reply += f"; and to: {said[:60]}"
 
     append(session, {"type": "ai-title", "aiTitle": f"About {prompt[:30]}"})
 

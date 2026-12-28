@@ -275,6 +275,33 @@ test("lists what is waiting behind the running turn", async () => {
     page.close();
 });
 
+test("a message said to the running turn waits in sight until the agent has read it", async () => {
+    const prompt = "count the lamps";
+    const message = { id: "m1", text: "and the doors", heard: false };
+    const running = { id: "job1", status: "running", prompt, created_at: "2026-08-12T10:00:00Z" };
+    const said = (text) => ({ role: "user", text, at: "2026-08-12T10:00:01Z" });
+    const show = (messages, turns) =>
+        bootConsole({
+            chat: {
+                ...CHAT,
+                session: "abcdef12-0000-4000-8000-000000000000",
+                turns,
+                pending: [{ ...running, messages }],
+            },
+        });
+
+    const before = await show([message], [said(prompt)]);
+    assert.match(before.text("#chat-queue"), /1 waiting.*and the doors/s);
+    assert.equal(before.$(".queued button"), null, "it cannot be taken back");
+    before.close();
+
+    const after = await show([{ ...message, heard: true }], [said(prompt), said(message.text)]);
+    assert.equal(after.id("chat-queue").hidden, true);
+    const asked = after.id("transcript").textContent.split(prompt).length - 1;
+    assert.equal(asked, 1, "the prompt is not shown again after the message");
+    after.close();
+});
+
 test("shows a failed turn with the reason, in the conversation", async () => {
     const page = await bootConsole({
         chat: {

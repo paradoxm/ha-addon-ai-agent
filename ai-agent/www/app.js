@@ -716,7 +716,13 @@
 
         // The CLI writes the user message into its transcript as soon as the turn
         // starts, so rendering the running job's prompt as well showed it twice.
-        const lastUser = [...turns].reverse().find((t) => t.role === "user");
+        // Not one of the messages said to the turn after its prompt.
+        const later = ((running || failed || {}).messages || []).filter((m) => m.heard);
+        const users = turns.filter((t) => t.role === "user").reverse();
+        const own = users.findIndex(
+            (t, index) => index >= later.length || !later.some((m) => t.text.includes(m.text)),
+        );
+        const lastUser = users[own];
         if (running && !running.command) {
             if (!lastUser || lastUser.text.trim() !== (running.prompt || "").trim()) {
                 addTurn("user", running.prompt, running.created_at);
@@ -752,7 +758,7 @@
             last = node;
         }
 
-        renderQueue(queued);
+        renderQueue(queued, ((running || {}).messages || []).filter((m) => !m.heard));
         renderContext(chat, Boolean(running));
         renderNotices(chat.notices || []);
         // The bar carries both, and either one on its own is reason to show it.
@@ -913,18 +919,25 @@
 
     // Queued messages sit below the transcript, visibly not yet the agent's: it has not
     // seen them, and will pick them up in order when the current turn finishes.
-    function renderQueue(queued) {
+    function renderQueue(queued, unheard) {
         // Drawn again only when it has changed, for the same reason as the transcript.
-        const waiting = queued.map((job) => `${job.id} ${job.status}`).join();
+        const waiting = [...unheard, ...queued].map((each) => `${each.id} ${each.status}`).join();
         if (els.queue.dataset.waiting === waiting) return;
         els.queue.dataset.waiting = waiting;
-        if (!queued.length) {
+        if (!waiting) {
             els.queue.hidden = true;
             els.queue.replaceChildren();
             return;
         }
         const heading = make("p", "rule-label",
-                             `${queued.length} waiting — not seen by the agent yet`);
+                             `${unheard.length + queued.length} waiting — not seen by the agent yet`);
+
+        // Said to the turn already, so there is no taking it back.
+        const said = unheard.map(({ text }) => {
+            const item = make("div", "queued");
+            item.append(make("span", "queued__text", text));
+            return item;
+        });
 
         const items = queued.map((job) => {
             const item = make("div", "queued");
@@ -951,7 +964,7 @@
             return item;
         });
 
-        els.queue.replaceChildren(heading, ...items);
+        els.queue.replaceChildren(heading, ...said, ...items);
         els.queue.hidden = false;
     }
 

@@ -21,11 +21,7 @@ fi
 
 # The API and nginx always share a token, whatever the options say: the agents run on this
 # very machine, and an open door on localhost would be open to both of them.
-if [ -z "${API_TOKEN}" ]; then
-    UI_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
-else
-    UI_TOKEN="${API_TOKEN}"
-fi
+UI_TOKEN="${API_TOKEN:-$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')}"
 
 # Ingress traffic arrives from the Supervisor. Its addresses are resolved rather than
 # hardcoded: a wrong literal would answer every ingress request with 403. All of them are

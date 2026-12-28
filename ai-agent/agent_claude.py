@@ -38,6 +38,7 @@ from common import (
     mcp_summary,
     mcp_transport,
     read_json,
+    read_lines,
     read_object,
     safe_name,
     tool_target,
@@ -254,6 +255,13 @@ def sessions_dir() -> Path | None:
     return None
 
 
+def transcript_path(session: str) -> Path | None:
+    """The transcript of one conversation, or None while there is none."""
+    directory = sessions_dir()
+    path = directory / f"{safe_name(session)}.jsonl" if directory else None
+    return path if path and path.is_file() else None
+
+
 def block_text(content) -> str:
     """The visible text of a transcript message, without thinking or tool calls."""
     if isinstance(content, str):
@@ -320,14 +328,10 @@ def read_conversation(session: str) -> tuple:
     for both: this is re-read on every poll of the chat, and a long conversation's
     transcript is not small.
     """
-    directory = sessions_dir()
-    checked = SESSION_ID.fullmatch(session)
-    if not directory or not checked:
-        return [], []
     # The id is checked here and not only at the routes, because it is about to be
     # joined onto a path.
-    path = directory / f"{checked.group()}.jsonl"
-    if not path.is_file():
+    path = transcript_path(session) if SESSION_ID.fullmatch(session) else None
+    if path is None:
         return [], []
 
     turns: list = []
@@ -450,13 +454,8 @@ def scan_session(path: Path) -> dict | None:
 
 def session_title(session: str) -> str | None:
     """The name of one conversation, for the header."""
-    directory = sessions_dir()
-    if not directory or not session:
-        return None
-    path = directory / f"{session}.jsonl"
-    if not path.is_file():
-        return None
-    scanned = scan_session(path)
+    path = transcript_path(session) if session else None
+    scanned = scan_session(path) if path else None
     return scanned["title"] if scanned and scanned["messages"] else None
 
 
@@ -473,9 +472,8 @@ def set_session_title(session: str, title: str) -> bool:
     False when there is no transcript to name — a job that is not a chat turn keeps its
     conversation somewhere else entirely, and naming it would mean nothing.
     """
-    directory = sessions_dir()
-    path = directory / f"{safe_name(session)}.jsonl" if directory else None
-    if path is None or not path.is_file():
+    path = transcript_path(session)
+    if path is None:
         return False
     # Written as the CLI writes it: one line, and not ascii-escaped. The title arrives
     # already collapsed and capped — see `create_job`, which is where it is let in.
@@ -521,28 +519,10 @@ def last_prompt_size(bookkeeping: Path) -> int:
     prompt, which is the last assistant record's usage. Subagents are skipped: they
     read their own context, not this conversation's.
     """
-    path = bookkeeping / "stream.jsonl"
-    if not path.is_file():
-        return 0
-
     size = 0
-    try:
-        with path.open(errors="replace") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue  # half-written while the turn runs
-                if record.get("type") != "assistant" or record.get("parent_tool_use_id"):
-                    continue
-                found = prompt_size((record.get("message") or {}).get("usage"))
-                if found:
-                    size = found
-    except OSError:
-        return 0
+    for record in read_lines(bookkeeping / "stream.jsonl"):
+        if record.get("type") == "assistant" and not record.get("parent_tool_use_id"):
+            size = prompt_size((record.get("message") or {}).get("usage")) or size
     return size
 
 
@@ -586,35 +566,19 @@ def stream_text(bookkeeping: Path) -> str:
     said" could not be told from the first, and a caller showing progress had nothing to
     show. Subagents are left out — their words are their own conversation.
     """
-    path = bookkeeping / "stream.jsonl"
-    if not path.is_file():
-        return ""
-
     said: list[str] = []
     streaming: list[str] = []
-    try:
-        with path.open(errors="replace") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    # The last line may be half-written while the turn runs.
-                    continue
-                kind = record.get("type")
-                if kind == "stream_event":
-                    delta = (record.get("event") or {}).get("delta") or {}
-                    if delta.get("type") == "text_delta":
-                        streaming.append(delta.get("text") or "")
-                elif kind == "assistant" and not record.get("parent_tool_use_id"):
-                    # The record carries the whole message the deltas were building, so
-                    # they have done their work and the next ones belong to the next one.
-                    said.append(block_text((record.get("message") or {}).get("content")))
-                    streaming = []
-    except OSError:
-        return ""
+    for record in read_lines(bookkeeping / "stream.jsonl"):
+        kind = record.get("type")
+        if kind == "stream_event":
+            delta = (record.get("event") or {}).get("delta") or {}
+            if delta.get("type") == "text_delta":
+                streaming.append(delta.get("text") or "")
+        elif kind == "assistant" and not record.get("parent_tool_use_id"):
+            # The record carries the whole message the deltas were building, so
+            # they have done their work and the next ones belong to the next one.
+            said.append(block_text((record.get("message") or {}).get("content")))
+            streaming = []
 
     parts = [part.strip() for part in [*said, "".join(streaming)]]
     return "\n".join(part for part in parts if part)[:MAX_RESULT_CHARS]
@@ -627,60 +591,28 @@ def stream_activity(bookkeeping: Path) -> list:
     something — and a caller with nothing to show would look stuck. This is what it
     shows instead: the tools, in order, with the thing each one was pointed at.
     """
-    path = bookkeeping / "stream.jsonl"
-    if not path.is_file():
-        return []
-
     activity: list = []
-    try:
-        with path.open(errors="replace") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line or '"tool_use"' not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if record.get("type") != "assistant":
-                    continue
-                content = (record.get("message") or {}).get("content")
-                if not isinstance(content, list):
-                    continue
-                for block in content:
-                    if not isinstance(block, dict) or block.get("type") != "tool_use":
-                        continue
-                    activity.append(
-                        {
-                            "tool": str(block.get("name") or "tool"),
-                            "target": tool_target(block.get("input")),
-                        }
-                    )
-    except OSError:
-        return []
+    for record in read_lines(bookkeeping / "stream.jsonl", containing='"tool_use"'):
+        if record.get("type") != "assistant":
+            continue
+        content = (record.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                activity.append(
+                    {
+                        "tool": str(block.get("name") or "tool"),
+                        "target": tool_target(block.get("input")),
+                    }
+                )
     return activity[-ACTIVITY_KEPT:]
 
 
 def stream_result(bookkeeping: Path) -> dict | None:
     """The final `result` record, which carries the outcome, session and usage."""
-    path = bookkeeping / "stream.jsonl"
-    if not path.is_file():
-        return None
     found = None
-    try:
-        with path.open(errors="replace") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if record.get("type") == "result":
-                    found = record
-    except OSError:
-        return None
+    for record in read_lines(bookkeeping / "stream.jsonl"):
+        if record.get("type") == "result":
+            found = record
     if found is not None:
         denials = found.get("permission_denials") or []
         found["refused"] = sorted({str(denial.get("tool_name")) for denial in denials})
@@ -697,24 +629,10 @@ def stream_session(bookkeeping: Path) -> str | None:
     one that died without a result record — a timeout, a restart — left nothing to carry
     the conversation on with.
     """
-    path = bookkeeping / "stream.jsonl"
-    if not path.is_file():
-        return None
-    try:
-        with path.open(errors="replace") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue  # the last line may be half-written while the turn runs
-                session = record.get("session_id")
-                if isinstance(session, str) and SESSION_ID.fullmatch(session):
-                    return session
-    except OSError:
-        return None
+    for record in read_lines(bookkeeping / "stream.jsonl"):
+        session = record.get("session_id")
+        if isinstance(session, str) and SESSION_ID.fullmatch(session):
+            return session
     return None
 
 
@@ -1065,29 +983,20 @@ def live_mcp_servers() -> dict:
 def list_mcp() -> list:
     """The servers that are on, and the ones being kept aside, in one list."""
     off = read_json(MCP_OFF_PATH, {}) or {}
-    entries = []
-    for name, entry in live_mcp_servers().items():
-        entries.append(
-            {
-                "name": name,
-                "scope": entry["scope"],
-                "transport": mcp_transport(entry["definition"]),
-                "summary": mcp_summary(entry["definition"]),
-                "enabled": True,
-            }
-        )
-    for name, entry in off.items():
-        if not isinstance(entry, dict) or not isinstance(entry.get("definition"), dict):
-            continue
-        entries.append(
-            {
-                "name": str(name),
-                "scope": entry.get("scope") if entry.get("scope") in MCP_SCOPES else "user",
-                "transport": mcp_transport(entry["definition"]),
-                "summary": mcp_summary(entry["definition"]),
-                "enabled": False,
-            }
-        )
+    entries: list[dict[str, Any]] = []
+    for enabled, servers in ((True, live_mcp_servers()), (False, off)):
+        for name, entry in servers.items():
+            if not isinstance(entry, dict) or not isinstance(entry.get("definition"), dict):
+                continue
+            entries.append(
+                {
+                    "name": str(name),
+                    "scope": entry.get("scope") if entry.get("scope") in MCP_SCOPES else "user",
+                    "transport": mcp_transport(entry["definition"]),
+                    "summary": mcp_summary(entry["definition"]),
+                    "enabled": enabled,
+                }
+            )
     entries.sort(key=lambda server: (server["scope"], server["name"].lower()))
     return entries
 
@@ -1241,9 +1150,8 @@ def can_wait(job: dict) -> bool:
 
 
 def session_stamp(session: str) -> int | None:
-    directory = sessions_dir()
-    path = directory / f"{safe_name(session)}.jsonl" if directory else None
-    return path.stat().st_mtime_ns if path and path.is_file() else None
+    path = transcript_path(session)
+    return path.stat().st_mtime_ns if path else None
 
 
 def after_turn(job: dict, workdir: Path) -> None:
@@ -1251,8 +1159,7 @@ def after_turn(job: dict, workdir: Path) -> None:
 
 
 def has_session(session: str) -> bool:
-    directory = sessions_dir()
-    return directory is not None and (directory / f"{safe_name(session)}.jsonl").is_file()
+    return transcript_path(session) is not None
 
 
 def delete_session(session: str) -> None:

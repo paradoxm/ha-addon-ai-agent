@@ -11,6 +11,13 @@
 
     const $ = (id) => document.getElementById(id);
 
+    function make(tag, className, text = "") {
+        const node = document.createElement(tag);
+        node.className = className;
+        node.textContent = text;
+        return node;
+    }
+
     const els = {
         agent: $("agent"),
         version: $("r-version"),
@@ -21,7 +28,6 @@
         menu: $("menu"),
         drawer: $("drawer"),
         tools: $("tools"),
-        actions: $("actions"),
         newChat: $("new-chat"),
         history: $("history"),
         loginBanner: $("login-banner"),
@@ -62,30 +68,8 @@
         settingsOpen: $("settings-open"),
         settings: $("settings-overlay"),
         settingsClose: $("settings-close"),
-        tabSkills: $("tab-skills"),
-        tabPermissions: $("tab-permissions"),
-        tabMcp: $("tab-mcp"),
-        tabMemory: $("tab-memory"),
-        tabConfig: $("tab-config"),
-        tabUsage: $("tab-usage"),
-        tabUpdates: $("tab-updates"),
-        paneSkills: $("pane-skills"),
-        panePermissions: $("pane-permissions"),
-        paneMcp: $("pane-mcp"),
-        paneMemory: $("pane-memory"),
-        paneConfig: $("pane-config"),
         mcpList: $("mcp-list"),
         mcpEmpty: $("mcp-empty"),
-        paneUsage: $("pane-usage"),
-        paneUpdates: $("pane-updates"),
-        usageSessionFigure: $("usage-session-figure"),
-        usageSessionBar: $("usage-session-bar"),
-        usageSessionMark: $("usage-session-mark"),
-        usageSessionWhen: $("usage-session-when"),
-        usageWeekFigure: $("usage-week-figure"),
-        usageWeekBar: $("usage-week-bar"),
-        usageWeekMark: $("usage-week-mark"),
-        usageWeekWhen: $("usage-week-when"),
         usageNote: $("usage-note"),
         usageChecked: $("usage-checked"),
         usageRefresh: $("usage-refresh"),
@@ -187,6 +171,14 @@
         return payload;
     }
 
+    function post(path, body) {
+        return api(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+    }
+
     // A question about the agent on show: its limits, settings, version and the like.
     function mine(path) {
         return `${path}${path.includes("?") ? "&" : "?"}agent=${encodeURIComponent(agent)}`;
@@ -239,12 +231,7 @@
     }
 
     function renderAgents(health) {
-        els.agent.replaceChildren(...health.agents.map(({ id, name }) => {
-            const option = document.createElement("option");
-            option.value = id;
-            option.textContent = name;
-            return option;
-        }));
+        els.agent.replaceChildren(...health.agents.map(({ id, name }) => new Option(name, id)));
         els.agent.value = agent;
         els.agent.disabled = false;
         $("agent-name").textContent = health.agent_name;
@@ -259,11 +246,7 @@
 
     els.agent.addEventListener("change", async () => {
         try {
-            await api("chat/agent", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ agent: els.agent.value }),
-            });
+            await post("chat/agent", { agent: els.agent.value });
             followTail = true;
             await loadChat();
         } catch (error) {
@@ -285,19 +268,9 @@
             [els.effort, health.efforts, health.default_effort],
             [els.mode, health.permission_modes, health.default_permission_mode],
         ]) {
-            select.replaceChildren();
-            for (const value of values || []) {
-                const option = document.createElement("option");
-                option.value = value;
-                option.textContent = value;
-                select.append(option);
-            }
-            if (fallback && !values?.includes(fallback)) {
-                const extra = document.createElement("option");
-                extra.value = fallback;
-                extra.textContent = fallback;
-                select.prepend(extra);
-            }
+            const choices = [...(values || [])];
+            if (fallback && !choices.includes(fallback)) choices.unshift(fallback);
+            select.replaceChildren(...choices.map((value) => new Option(value, value)));
             select.value = fallback;
         }
         renderControlsSummary();
@@ -560,6 +533,7 @@
         rename: "M2.5 13.5V11l7.4-7.4 2.5 2.5L5 13.5H2.5zM10.9 2.1l1.6-1.6 2.5 2.5-1.6 1.6z",
         delete: "M2.5 4.5h11M6 4.5V2.5h4v2M4.3 4.5l.7 9.2h6l.7-9.2M6.6 7v4M9.4 7v4",
         sure: "M2.8 8.6l3.4 3.4L13.2 5",
+        confirm: "M2.5 8.5L6 12l7.5-8",
     };
 
     function iconSvg(kind) {
@@ -586,35 +560,17 @@
         button.replaceChildren(iconSvg(kind));
     }
 
-    function turnElement(role, text, at, pending = false, failed = false) {
-        const turn = document.createElement("article");
-        turn.className = `turn turn--${role === "user" ? "user" : "agent"}`;
-        if (pending) turn.classList.add("turn--pending");
+    function turnElement(role, text, at, failed = false) {
+        const turn = make("article", `turn turn--${role === "user" ? "user" : "agent"}`);
         if (failed) turn.classList.add("turn--failed");
 
-        const head = document.createElement("header");
-        head.className = "turn__head";
+        const head = make("header", "turn__head");
 
-        const who = document.createElement("span");
-        who.className = "turn__who";
-        who.textContent = role === "user" ? "you" : "agent";
-        head.append(who);
+        head.append(make("span", "turn__who", role === "user" ? "you" : "agent"));
 
-        if (pending) {
-            const pill = document.createElement("span");
-            pill.className = "pill is-running";
-            pill.textContent = "working";
-            head.append(pill);
-        } else if (at) {
-            const when = document.createElement("span");
-            when.className = "turn__when";
-            when.textContent = formatDate(at);
-            head.append(when);
-        }
+        if (at) head.append(make("span", "turn__when", formatDate(at)));
 
-        const body = document.createElement("div");
-        body.className = "turn__body";
-        body.textContent = text;
+        const body = make("div", "turn__body", text);
 
         turn.append(head, body);
         return turn;
@@ -686,20 +642,16 @@
     }
 
     function noticeElement(notice) {
-        const row = document.createElement("div");
-        row.className = unreadNotices.has(noticeKey(notice))
+        const row = make("div", unreadNotices.has(noticeKey(notice))
             ? "notice-row notice-row--new"
-            : "notice-row";
+            : "notice-row");
 
-        const head = document.createElement("p");
-        head.className = "notice-row__head";
+        const head = make("p", "notice-row__head");
         head.textContent = [notice.kind.replace(/_/g, " "), notice.at && formatDate(notice.at)]
             .filter(Boolean)
             .join(" · ");
 
-        const body = document.createElement("p");
-        body.className = "notice-row__text";
-        body.textContent = notice.text;
+        const body = make("p", "notice-row__text", notice.text);
 
         row.append(head, body);
         return row;
@@ -747,7 +699,7 @@
                 const alreadyThere = lastUser && lastUser.text.trim() === (failed.prompt || "").trim();
                 if (!alreadyThere) nodes.push(turnElement("user", failed.prompt, failed.created_at));
                 nodes.push(
-                    turnElement("agent", failed.error || "The run failed.", failed.finished_at, false, true),
+                    turnElement("agent", failed.error || "The run failed.", failed.finished_at, true),
                 );
             }
         }
@@ -787,8 +739,7 @@
         if (!currentSession || titleEditing) return;
         titleEditing = true;
 
-        const form = document.createElement("form");
-        form.className = "title__form";
+        const form = make("form", "title__form");
 
         const input = document.createElement("input");
         input.type = "text";
@@ -813,11 +764,7 @@
             if (!title || title === els.chatTitle.textContent.trim()) return finish();
             input.disabled = true;
             try {
-                await api("chat/rename", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ session: currentSession, title }),
-                });
+                await post("chat/rename", { session: currentSession, title });
                 els.chatTitle.textContent = title;
             } catch (error) {
                 showError(`Could not rename: ${error.message}`);
@@ -841,15 +788,11 @@
     // The assistant side of a turn in progress: the text as it arrives, with a stop
     // control, and pulsing dots until the first words come through.
     function workingElement(job) {
-        const turn = document.createElement("article");
-        turn.className = "turn turn--agent turn--working";
+        const turn = make("article", "turn turn--agent turn--working");
 
-        const head = document.createElement("header");
-        head.className = "turn__head";
+        const head = make("header", "turn__head");
 
-        const who = document.createElement("span");
-        who.className = "turn__who";
-        who.textContent = "agent";
+        const who = make("span", "turn__who", "agent");
 
         const pill = document.createElement("span");
         // A frozen turn is not a working one, and saying "working" about something that
@@ -858,19 +801,15 @@
         pill.className = job.paused ? "pill is-paused" : "pill is-running";
         pill.textContent = job.paused ? "paused" : "working";
 
-        const cancel = document.createElement("button");
-        cancel.className = "ghost ghost--danger";
+        const cancel = make("button", "ghost ghost--danger", "cancel");
         cancel.type = "button";
-        cancel.textContent = "cancel";
         cancel.title = "Stops this turn — the same as pressing Esc in the terminal";
         cancel.addEventListener("click", () => cancelTurn(job.id, cancel));
 
         head.append(who, pill);
         if (job.paused) {
-            const letGo = document.createElement("button");
-            letGo.className = "ghost";
+            const letGo = make("button", "ghost", "let it go");
             letGo.type = "button";
-            letGo.textContent = "let it go";
             letGo.title = "Carries on from where it stopped, whatever the allowance says";
             letGo.addEventListener("click", async () => {
                 letGo.disabled = true;
@@ -890,9 +829,7 @@
         if (job.partial) {
             body.className = "turn__body";
             body.textContent = job.partial;
-            const caret = document.createElement("span");
-            caret.className = "caret";
-            body.append(caret);
+            body.append(make("span", "caret"));
         } else {
             body.className = "turn__body turn__body--working";
             body.append(
@@ -925,8 +862,7 @@
     }
 
     function commandNotice(job, busy) {
-        const note = document.createElement("p");
-        note.className = "command-note";
+        const note = make("p", "command-note");
         note.textContent = busy
             ? "Compacting…"
             : `${job.command} failed: ${job.error || "no detail given"}`;
@@ -942,22 +878,16 @@
             els.queue.replaceChildren();
             return;
         }
-        const heading = document.createElement("p");
-        heading.className = "rule-label";
-        heading.textContent = `${queued.length} waiting — not seen by the agent yet`;
+        const heading = make("p", "rule-label",
+                             `${queued.length} waiting — not seen by the agent yet`);
 
         const items = queued.map((job) => {
-            const item = document.createElement("div");
-            item.className = "queued";
+            const item = make("div", "queued");
 
-            const text = document.createElement("span");
-            text.className = "queued__text";
-            text.textContent = job.prompt;
+            const text = make("span", "queued__text", job.prompt);
 
-            const drop = document.createElement("button");
-            drop.className = "ghost ghost--danger";
+            const drop = make("button", "ghost ghost--danger", "remove");
             drop.type = "button";
-            drop.textContent = "remove";
             drop.addEventListener("click", async () => {
                 drop.disabled = true;
                 try {
@@ -1010,16 +940,12 @@
 
         els.send.disabled = true;
         try {
-            await api("chat", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    prompt,
-                    agent,
-                    model: els.model.value.trim() || undefined,
-                    effort: els.effort.value || undefined,
-                    permission_mode: els.mode.value || undefined,
-                }),
+            await post("chat", {
+                prompt,
+                agent,
+                model: els.model.value.trim() || undefined,
+                effort: els.effort.value || undefined,
+                permission_mode: els.mode.value || undefined,
             });
             els.prompt.value = "";
             scrollToTail();
@@ -1074,26 +1000,18 @@
         els.historyEmpty.hidden = matches.length > 0;
         els.historyList.replaceChildren(
             ...matches.map((session) => {
-                const item = document.createElement("button");
-                item.className = "session";
+                const item = make("button", "session");
                 item.type = "button";
 
-                const title = document.createElement("span");
-                title.className = "session__title";
-                title.textContent = session.title;
+                const title = make("span", "session__title", session.title);
 
-                const meta = document.createElement("span");
-                meta.className = "session__meta";
-                meta.textContent = `${session.messages} messages · ${formatDate(session.updated_at)}`;
+                const meta = make("span", "session__meta",
+                                  `${session.messages} messages · ${formatDate(session.updated_at)}`);
 
                 item.append(title, meta);
                 item.addEventListener("click", async () => {
                     try {
-                        await api("chat/resume", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ session: session.id }),
-                        });
+                        await post("chat/resume", { session: session.id });
                         closeHistory();
                         loadChat();
                     } catch (error) {
@@ -1101,8 +1019,7 @@
                     }
                 });
 
-                const row = document.createElement("div");
-                row.className = "session__row";
+                const row = make("div", "session__row");
 
                 // Renaming sits outside the row's button: a control inside a button is
                 // not valid markup, and clicking it must not also resume.
@@ -1115,6 +1032,12 @@
                 const drop = iconButton("delete", "Delete this conversation",
                                         "session__act icon--danger");
                 let armed = null;
+                const disarm = () => {
+                    armed = null;
+                    setIcon(drop, "delete");
+                    drop.title = "Delete this conversation";
+                    drop.classList.remove("is-armed");
+                };
                 drop.addEventListener("click", async () => {
                     if (!armed) {
                         setIcon(drop, "sure");
@@ -1122,12 +1045,7 @@
                         drop.classList.add("is-armed");
                         // Disarmed on its own: a button left saying "sure?" is a trap for
                         // whoever comes back to the page later.
-                        armed = window.setTimeout(() => {
-                            armed = null;
-                            setIcon(drop, "delete");
-                            drop.title = "Delete this conversation";
-                            drop.classList.remove("is-armed");
-                        }, 5000);
+                        armed = window.setTimeout(disarm, 5000);
                         return;
                     }
                     window.clearTimeout(armed);
@@ -1141,9 +1059,7 @@
                     } catch (error) {
                         showError(`Could not delete: ${error.message}`);
                         drop.disabled = false;
-                        setIcon(drop, "delete");
-                        drop.title = "Delete this conversation";
-                        drop.classList.remove("is-armed");
+                        disarm();
                     }
                 });
 
@@ -1156,8 +1072,7 @@
     // Claude Code does the renaming itself, as a turn, so the title lands in its own
     // transcript; for an agent with no such command the add-on keeps the title.
     function startRename(row, session) {
-        const form = document.createElement("form");
-        form.className = "session__renameform";
+        const form = make("form", "session__renameform");
 
         const input = document.createElement("input");
         input.type = "text";
@@ -1165,10 +1080,8 @@
         input.maxLength = 120;
         input.setAttribute("aria-label", "New title");
 
-        const save = document.createElement("button");
-        save.className = "ghost";
+        const save = make("button", "ghost", "save");
         save.type = "submit";
-        save.textContent = "save";
 
         form.append(input, save);
         row.replaceChildren(form);
@@ -1182,11 +1095,7 @@
             save.disabled = true;
             save.textContent = "saving…";
             try {
-                await api("chat/rename", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ session: session.id, title }),
-                });
+                await post("chat/rename", { session: session.id, title });
                 session.title = title;
                 renderHistory();
                 refreshSessions();
@@ -1302,26 +1211,20 @@
 
     // ----------------------------------------------------------------- settings //
 
-    // A table rather than a pair of booleans: the third tab is exactly the change the
-    // boolean version would have had to be rewritten for.
-    const TABS = {
-        usage: { tab: els.tabUsage, pane: els.paneUsage },
-        skills: { tab: els.tabSkills, pane: els.paneSkills },
-        permissions: { tab: els.tabPermissions, pane: els.panePermissions },
-        mcp: { tab: els.tabMcp, pane: els.paneMcp },
-        memory: { tab: els.tabMemory, pane: els.paneMemory },
-        config: { tab: els.tabConfig, pane: els.paneConfig },
-        updates: { tab: els.tabUpdates, pane: els.paneUpdates },
-    };
+    // The tabs and the panes they control are listed once, in the page itself.
+    const TABS = els.settings.querySelectorAll("[role=tab]");
 
     function showTab(which) {
-        for (const [name, { tab, pane }] of Object.entries(TABS)) {
-            const active = name === which;
-            pane.hidden = !active;
+        for (const tab of TABS) {
+            const active = tab.id === `tab-${which}`;
+            $(tab.getAttribute("aria-controls")).hidden = !active;
             tab.classList.toggle("is-active", active);
             tab.setAttribute("aria-selected", String(active));
         }
-        if (which === "permissions") els.settingsJson.focus();
+        if (which === "permissions") {
+            els.settingsJson.focus();
+            if (!els.settingsJson.value) loadSettings();
+        }
         if (which === "mcp") loadMcp();
         if (which === "memory") EDITORS.memory.load();
         if (which === "config") EDITORS.config.load();
@@ -1334,6 +1237,11 @@
         }
     }
 
+    function setStatus(status, message, tone = "") {
+        status.textContent = message;
+        status.className = tone ? `hint hint--${tone}` : "hint";
+    }
+
     // Validated as you type: Save stays out of reach while the JSON is broken, which
     // is better than accepting it and failing at the server.
     function validateSettings() {
@@ -1343,27 +1251,23 @@
             if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
                 throw new Error("the top level must be an object");
             }
-            els.settingsStatus.textContent = "Valid JSON.";
-            els.settingsStatus.className = "hint hint--ok";
+            setStatus(els.settingsStatus, "Valid JSON.", "ok");
             els.settingsSave.disabled = false;
         } catch (error) {
-            els.settingsStatus.textContent = error.message;
-            els.settingsStatus.className = "hint hint--bad";
+            setStatus(els.settingsStatus, error.message, "bad");
             els.settingsSave.disabled = true;
         }
     }
 
     async function loadSettings() {
-        els.settingsStatus.textContent = "Loading…";
-        els.settingsStatus.className = "hint";
+        setStatus(els.settingsStatus, "Loading…");
         try {
             const data = await api(mine("settings"));
             els.settingsJson.value = JSON.stringify(data.settings, null, 2);
             els.settingsPath.textContent = `${data.path} — the agent's own user settings.`;
             validateSettings();
         } catch (error) {
-            els.settingsStatus.textContent = `Could not load: ${error.message}`;
-            els.settingsStatus.className = "hint hint--bad";
+            setStatus(els.settingsStatus, `Could not load: ${error.message}`, "bad");
         }
     }
 
@@ -1372,8 +1276,7 @@
             els.settingsJson.value = JSON.stringify(JSON.parse(els.settingsJson.value), null, 2);
             validateSettings();
         } catch (error) {
-            els.settingsStatus.textContent = `Cannot format: ${error.message}`;
-            els.settingsStatus.className = "hint hint--bad";
+            setStatus(els.settingsStatus, `Cannot format: ${error.message}`, "bad");
         }
     });
 
@@ -1390,11 +1293,9 @@
                 body: els.settingsJson.value,
             });
             els.settingsJson.value = JSON.stringify(data.settings, null, 2);
-            els.settingsStatus.textContent = "Saved. It applies to the next message.";
-            els.settingsStatus.className = "hint hint--ok";
+            setStatus(els.settingsStatus, "Saved. It applies to the next message.", "ok");
         } catch (error) {
-            els.settingsStatus.textContent = `Not saved: ${error.message}`;
-            els.settingsStatus.className = "hint hint--bad";
+            setStatus(els.settingsStatus, `Not saved: ${error.message}`, "bad");
         } finally {
             els.settingsSave.textContent = "Save";
             validateSettings();
@@ -1413,16 +1314,9 @@
     });
 
     els.settingsClose.addEventListener("click", closeSettings);
-    els.tabSkills.addEventListener("click", () => showTab("skills"));
-    els.tabPermissions.addEventListener("click", () => {
-        showTab("permissions");
-        if (!els.settingsJson.value) loadSettings();
-    });
-    els.tabMcp.addEventListener("click", () => showTab("mcp"));
-    els.tabMemory.addEventListener("click", () => showTab("memory"));
-    els.tabConfig.addEventListener("click", () => showTab("config"));
-    els.tabUsage.addEventListener("click", () => showTab("usage"));
-    els.tabUpdates.addEventListener("click", () => showTab("updates"));
+    for (const tab of TABS) {
+        tab.addEventListener("click", () => showTab(tab.id.slice("tab-".length)));
+    }
 
     els.settings.addEventListener("click", (event) => {
         if (event.target === els.settings) closeSettings();
@@ -1430,41 +1324,18 @@
 
     // ------------------------------------------------------------------- skills //
 
-    function tickIcon() {
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", "0 0 16 16");
-        svg.setAttribute("width", "12");
-        svg.setAttribute("height", "12");
-        svg.setAttribute("aria-hidden", "true");
-        svg.setAttribute("focusable", "false");
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-        path.setAttribute("points", "2.5,8.5 6,12 13.5,4");
-        path.setAttribute("fill", "none");
-        path.setAttribute("stroke", "currentColor");
-        path.setAttribute("stroke-width", "2");
-        path.setAttribute("stroke-linecap", "round");
-        path.setAttribute("stroke-linejoin", "round");
-        svg.append(path);
-        return svg;
-    }
-
     function skillRow(skill) {
         // <details> rather than a hand-rolled accordion: keyboard and screen-reader
         // behaviour come free, and a shared `name` makes the group exclusive in
         // browsers that support it while degrading to independent toggles elsewhere.
-        const item = document.createElement("details");
-        item.className = "skill";
+        const item = make("details", "skill");
         item.setAttribute("name", "skill");
 
-        const head = document.createElement("summary");
-        head.className = "skill__head";
+        const head = make("summary", "skill__head");
 
-        const name = document.createElement("span");
-        name.className = "skill__name";
-        name.textContent = skill.name;
+        const name = make("span", "skill__name", skill.name);
 
-        const meta = document.createElement("span");
-        meta.className = "skill__meta";
+        const meta = make("span", "skill__meta");
         meta.textContent = [
             `${skill.files} files`,
             formatBytes(skill.bytes),
@@ -1474,33 +1345,22 @@
         head.append(name, meta);
 
         if (!skill.has_skill_md) {
-            const warn = document.createElement("span");
-            warn.className = "skill__warn";
-            warn.textContent = "no SKILL.md";
-            head.append(warn);
+            head.append(make("span", "skill__warn", "no SKILL.md"));
         }
         item.append(head);
 
-        const body = document.createElement("div");
-        body.className = "skill__body";
+        const body = make("div", "skill__body");
 
-        const desc = document.createElement("p");
-        desc.className = "skill__desc";
-        desc.textContent = skill.description || "No description in this skill's frontmatter.";
-        body.append(desc);
+        body.append(make("p", "skill__desc",
+                         skill.description || "No description in this skill's frontmatter."));
 
-        const actions = document.createElement("div");
-        actions.className = "skill__actions";
+        const actions = make("div", "skill__actions");
 
-        const download = document.createElement("a");
-        download.className = "ghost";
+        const download = make("a", "ghost", "download");
         download.href = `api/${mine(`skills/${encodeURIComponent(skill.name)}/archive`)}`;
-        download.textContent = "download";
         actions.append(download);
 
-        const reuse = document.createElement("button");
-        reuse.className = "ghost";
-        reuse.textContent = "replace";
+        const reuse = make("button", "ghost", "replace");
         reuse.addEventListener("click", () => {
             // An upload replaces whatever its SKILL.md names, so this is a shortcut to
             // the picker rather than a mode. Say which one it is meant for.
@@ -1511,19 +1371,17 @@
 
         // Two steps instead of confirm(): a modal dialog blocks the page. The first
         // click arms the button and it shows a tick; the second deletes.
-        const remove = document.createElement("button");
-        remove.className = "ghost ghost--danger";
-        remove.textContent = "delete";
+        const remove = make("button", "ghost ghost--danger", "delete");
         let armed = false;
         const disarm = () => {
             armed = false;
-            remove.replaceChildren(document.createTextNode("delete"));
+            remove.textContent = "delete";
             remove.classList.remove("ghost--armed");
         };
         remove.addEventListener("click", async () => {
             if (!armed) {
                 armed = true;
-                remove.replaceChildren(tickIcon(), document.createTextNode("confirm"));
+                remove.replaceChildren(iconSvg("confirm"), "confirm");
                 remove.classList.add("ghost--armed");
                 setTimeout(() => {
                     if (armed) disarm();
@@ -1579,9 +1437,7 @@
             return;
         }
         picked = file;
-        els.dropText.replaceChildren(
-            document.createTextNode(`${file.name} · ${formatBytes(file.size)}`),
-        );
+        els.dropText.textContent = `${file.name} · ${formatBytes(file.size)}`;
         els.drop.classList.add("is-loaded");
         syncUploadButton();
     }
@@ -1635,11 +1491,12 @@
     // Two files, one behaviour: read it, say what state it is in, save it back. The
     // permissions tab predates this and keeps its own validation, which is about the
     // shape of what is inside rather than about the file.
-    function fileEditor({ key, text, status, path, saveButton, reload, format = null }) {
-        const setStatus = (message, tone = "") => {
-            status.textContent = message;
-            status.className = tone ? `hint hint--${tone}` : "hint";
-        };
+    function fileEditor(key) {
+        const text = $(`${key}-text`);
+        const status = $(`${key}-status`);
+        const path = $(`${key}-path`);
+        const saveButton = $(`${key}-save`);
+        const format = $(`${key}-format`);
 
         const editor = {
             load: async () => {
@@ -1651,7 +1508,7 @@
                         : `${file.path} — not written yet`;
                     editor.validate();
                 } catch (error) {
-                    setStatus(error.message, "bad");
+                    setStatus(status, error.message, "bad");
                     saveButton.disabled = true;
                 }
             },
@@ -1660,17 +1517,17 @@
             // JSON is checked as it is typed and Save stays out of reach until it
             // parses, rather than being accepted and failing at the server.
             validate: () => {
-                if (format === null) {
-                    setStatus(`${text.value.length} characters`);
+                if (!format) {
+                    setStatus(status, `${text.value.length} characters`);
                     saveButton.disabled = false;
                     return;
                 }
                 try {
                     JSON.parse(text.value);
-                    setStatus("Valid JSON.", "ok");
+                    setStatus(status, "Valid JSON.", "ok");
                     saveButton.disabled = false;
                 } catch (error) {
-                    setStatus(error.message, "bad");
+                    setStatus(status, error.message, "bad");
                     saveButton.disabled = true;
                 }
             },
@@ -1681,9 +1538,9 @@
                 saveButton.textContent = "Saving…";
                 try {
                     await api(mine(`files/${key}`), { method: "PUT", body: text.value });
-                    setStatus("Saved.", "ok");
+                    setStatus(status, "Saved.", "ok");
                 } catch (error) {
-                    setStatus(error.message, "bad");
+                    setStatus(status, error.message, "bad");
                 }
                 saveButton.textContent = label;
                 saveButton.disabled = false;
@@ -1692,7 +1549,7 @@
 
         text.addEventListener("input", editor.validate);
         saveButton.addEventListener("click", editor.save);
-        reload.addEventListener("click", editor.load);
+        $(`${key}-reload`).addEventListener("click", editor.load);
         if (format) {
             format.addEventListener("click", () => {
                 try {
@@ -1706,25 +1563,7 @@
         return editor;
     }
 
-    const EDITORS = {
-        memory: fileEditor({
-            key: "memory",
-            text: $("memory-text"),
-            status: $("memory-status"),
-            path: $("memory-path"),
-            saveButton: $("memory-save"),
-            reload: $("memory-reload"),
-        }),
-        config: fileEditor({
-            key: "config",
-            text: $("config-text"),
-            status: $("config-status"),
-            path: $("config-path"),
-            saveButton: $("config-save"),
-            reload: $("config-reload"),
-            format: $("config-format"),
-        }),
-    };
+    const EDITORS = { memory: fileEditor("memory"), config: fileEditor("config") };
 
     // ---------------------------------------------------------------------- mcp //
 
@@ -1740,11 +1579,9 @@
     ];
 
     function mcpRow(server) {
-        const row = document.createElement("div");
-        row.className = "mcp";
+        const row = make("div", "mcp");
 
-        const control = document.createElement("label");
-        control.className = "switch";
+        const control = make("label", "switch");
 
         const input = document.createElement("input");
         input.type = "checkbox";
@@ -1752,27 +1589,19 @@
         input.setAttribute("aria-label", `${server.name} is ${server.enabled ? "on" : "off"}`);
         input.addEventListener("change", () => toggleMcp(server.name, input));
 
-        const track = document.createElement("span");
-        track.className = "switch__track";
+        const track = make("span", "switch__track");
         track.setAttribute("aria-hidden", "true");
 
         control.append(input, track);
 
-        const text = document.createElement("div");
-        text.className = "mcp__text";
+        const text = make("div", "mcp__text");
 
-        const name = document.createElement("span");
-        name.className = "mcp__name";
-        name.textContent = server.name;
+        const name = make("span", "mcp__name", server.name);
         name.title = server.name;
 
-        const transport = document.createElement("span");
-        transport.className = "pill";
-        transport.textContent = server.transport;
+        const transport = make("span", "pill", server.transport);
 
-        const summary = document.createElement("span");
-        summary.className = "mcp__summary";
-        summary.textContent = server.summary || "no command recorded";
+        const summary = make("span", "mcp__summary", server.summary || "no command recorded");
 
         text.append(name, transport, summary);
         row.append(control, text);
@@ -1790,9 +1619,7 @@
             );
             if (!inGroup.length) continue;
 
-            const heading = document.createElement("h3");
-            heading.className = "rule-label pane__sub";
-            heading.textContent = `${group.heading} — ${group.note}`;
+            const heading = make("h3", "rule-label pane__sub", `${group.heading} — ${group.note}`);
             blocks.push(heading, ...inGroup.map(mcpRow));
         }
 
@@ -1811,11 +1638,7 @@
         const wanted = input.checked;
         input.disabled = true;
         try {
-            await api(mine(`mcp/${encodeURIComponent(name)}`), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ enabled: wanted }),
-            });
+            await post(mine(`mcp/${encodeURIComponent(name)}`), { enabled: wanted });
         } catch (error) {
             showError(`Could not switch ${name} ${wanted ? "on" : "off"}: ${error.message}`);
         }
@@ -1877,7 +1700,9 @@
     const AMBER_FROM = 70;
     const RED_FROM = 90;
 
-    function showWindow(window, figure, bar, when, threshold, mark) {
+    function showWindow(kind, window, threshold) {
+        const [figure, bar, mark, when] = ["figure", "bar", "mark", "when"]
+            .map((part) => $(`usage-${kind}-${part}`));
         if (!window) {
             figure.textContent = "—";
             bar.style.width = "0";
@@ -1934,12 +1759,10 @@
             }
             els.usageNote.classList.toggle("hint--bad", usage.available && !usage.enough);
             // An agent whose plan has no five-hour window shows no empty place for one.
-            $("usage-session").hidden = usage.available && !usage.session;
-            $("usage-week").hidden = usage.available && !usage.week;
-            showWindow(usage.session, els.usageSessionFigure, els.usageSessionBar,
-                       els.usageSessionWhen, Number(stops.session) || 100, els.usageSessionMark);
-            showWindow(usage.week, els.usageWeekFigure, els.usageWeekBar,
-                       els.usageWeekWhen, Number(stops.week) || 100, els.usageWeekMark);
+            for (const kind of ["session", "week"]) {
+                $(`usage-${kind}`).hidden = usage.available && !usage[kind];
+                showWindow(kind, usage[kind], Number(stops[kind]) || 100);
+            }
             const checked = new Date(usage.checked_at);
             els.usageChecked.textContent = Number.isNaN(checked.getTime())
                 ? "" : `Last read ${checked.toLocaleTimeString("en-GB", { timeZone: houseZone })}`;

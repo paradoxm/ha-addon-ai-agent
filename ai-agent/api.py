@@ -5,7 +5,7 @@ Everything lives inside the add-on's own /data volume, which Home Assistant keep
 across restarts and add-on updates, so no HA folder needs to be mapped and no
 other add-on needs filesystem access:
 
-    /data/home/.agents/skills/<name>/   skills, uploaded as .tar.gz, shared by both
+    /data/home-<agent>/…/skills/<name>/ skills, uploaded as .tar.gz, a copy for each agent
     /data/jobs/<id>/in/                 files uploaded for a job
     /data/job-records/<id>.json            job state
     /data/jobs/<id>/stream.jsonl        the CLI's streaming output, written as it
@@ -221,17 +221,23 @@ def read_state(key: str) -> dict:
     return {"key": key, "value": value}
 
 
-def write_state(key: str, value: dict) -> dict:
-    path = state_path(key)
+def store_state(path: Path, value) -> int:
+    """Call under STATE_LOCK. Returns the size in bytes."""
     text = json.dumps(value, ensure_ascii=False)
-    if len(text.encode()) > MAX_STATE_BYTES:
+    size = len(text.encode())
+    if size > MAX_STATE_BYTES:
         raise ApiError(413, f"a note must be under {MAX_STATE_BYTES // 1024} kb")
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(path, text)
+    return size
+
+
+def write_state(key: str, value: dict) -> dict:
+    path = state_path(key)
     # The same lock the patch below takes, so a wholesale write cannot land in the middle
     # of somebody's read-change-write and be lost.
     with STATE_LOCK:
-        write_text_atomic(path, text)
-    return {"key": key, "bytes": len(text.encode())}
+        return {"key": key, "bytes": store_state(path, value)}
 
 
 def merged(stored, patch):
@@ -265,12 +271,7 @@ def patch_state(key: str, patch: dict) -> dict:
         if not isinstance(stored, dict):
             raise ApiError(409, f"{key} does not hold an object, so it cannot be patched")
         value = merged(stored, patch)
-        text = json.dumps(value, ensure_ascii=False)
-        if len(text.encode()) > MAX_STATE_BYTES:
-            raise ApiError(413, f"a note must be under {MAX_STATE_BYTES // 1024} kb")
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(path, text)
-    return {"key": key, "bytes": len(text.encode()), "value": value}
+        return {"key": key, "bytes": store_state(path, value), "value": value}
 
 
 def forget_state(key: str) -> dict:
@@ -297,25 +298,21 @@ def editable_file(agent: str, key: str) -> dict:
 def read_editable(agent: str, key: str) -> dict:
     entry = editable_file(agent, key)
     path = entry["path"]
+    shown = {"key": key, "path": str(path), "kind": entry["kind"]}
     with AGENTS[agent].ACCOUNT.acting():
-        return _read_editable(entry, path, key)
-
-
-def _read_editable(entry: dict, path: Path, key: str) -> dict:
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return {"key": key, "path": str(path), "kind": entry["kind"], "exists": False, "text": ""}
-    if size > MAX_EDITABLE_BYTES:
-        raise ApiError(
-            413,
-            f"{path} is {size // 1024} kb; too large to edit here — use the terminal",
-        )
-    try:
-        text = path.read_text(errors="replace")
-    except OSError as exc:
-        raise ApiError(500, f"{path} could not be read: {exc}") from exc
-    return {"key": key, "path": str(path), "kind": entry["kind"], "exists": True, "text": text}
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return {**shown, "exists": False, "text": ""}
+        if size > MAX_EDITABLE_BYTES:
+            raise ApiError(
+                413,
+                f"{path} is {size // 1024} kb; too large to edit here — use the terminal",
+            )
+        try:
+            return {**shown, "exists": True, "text": path.read_text(errors="replace")}
+        except OSError as exc:
+            raise ApiError(500, f"{path} could not be read: {exc}") from exc
 
 
 def write_editable(agent: str, key: str, text: str) -> dict:
@@ -425,7 +422,7 @@ def note_caller_session(job: dict, sessions: dict) -> None:
     session = job.get("session_id")
     if not session:
         return
-    if job.get("chat") and job.get("source", "console") == "console":
+    if is_consoles(job):
         sessions.pop(session, None)
     elif not job.get("resumed_from"):
         sessions[session] = agent_of(job)
@@ -534,6 +531,11 @@ def agent_of(job: dict) -> str:
     return name if name in AGENTS else DEFAULT_AGENT
 
 
+def is_consoles(job: dict) -> bool:
+    """Whether it is a turn of the console's own chat, rather than another caller's."""
+    return bool(job.get("chat")) and job.get("source", "console") == "console"
+
+
 def lanes_of(job: dict) -> set[str]:
     """What a job must have to itself, for keeping the turns of a conversation in order.
 
@@ -543,7 +545,7 @@ def lanes_of(job: dict) -> set[str]:
     one-off job, a caller's first message — opens something new and is its own.
     """
     lanes = set()
-    if job.get("chat") and job.get("source", "console") == "console":
+    if is_consoles(job):
         lanes.add(f"console:{agent_of(job)}")
     if job.get("resumed_from"):
         lanes.add(str(job["resumed_from"]))
@@ -998,8 +1000,7 @@ def run_job(job_id: str) -> None:
     # conversation gets a new one rather than joining whatever this window happens to
     # be showing. Without that, a bot's first message landed in the middle of
     # somebody's chat.
-    own = job.get("source", "console") == "console"
-    resume = job.get("resumed_from") or (current_session(name) if job.get("chat") and own else None)
+    resume = job.get("resumed_from") or (current_session(name) if is_consoles(job) else None)
     if resume:
         job["resumed_from"] = resume
 
@@ -1101,12 +1102,10 @@ def run_job(job_id: str) -> None:
                 # And only the console's own turns move the console on: a bot
                 # holding its own conversation through the API does not decide what
                 # this window is looking at.
-                own = job.get("source", "console") == "console"
                 if (
-                    job.get("chat")
+                    is_consoles(job)
                     and not failed
-                    and own
-                    and (current_session(name) == job.get("resumed_from"))
+                    and current_session(name) == job.get("resumed_from")
                 ):
                     set_current_session(session, name)
             job["context"] = agent.context_of(payload, bookkeeping)
@@ -1269,13 +1268,9 @@ def watch_interval(worst: dict | None) -> int:
     Never sooner than the reading is allowed to be taken: the closest step of the ladder is
     a floor on attention, not a licence to ask more often than the setting says.
     """
-    if not worst:
-        return max(WATCH_STEPS[0][1], USAGE_TTL_SEC)
-    room = worst["threshold"] - worst["percent"]
-    for edge, wait in WATCH_STEPS:
-        if room > edge:
-            return max(wait, USAGE_TTL_SEC)
-    return max(WATCH_STEPS[-1][1], USAGE_TTL_SEC)
+    room = worst["threshold"] - worst["percent"] if worst else float("inf")
+    wait = next((wait for edge, wait in WATCH_STEPS if room > edge), WATCH_STEPS[-1][1])
+    return max(wait, USAGE_TTL_SEC)
 
 
 # A pause is worth it for a window that comes back within the working day; a weekly
@@ -1841,60 +1836,51 @@ def _install_skill(skills: Path, archive: bytes, name: str | None) -> dict:
     unpacked.mkdir(parents=True)
 
     try:
-        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-            check_archive(tar)
-            # filter="data" rejects absolute paths, traversal and special files.
-            tar.extractall(unpacked, filter="data")
-    except ApiError:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    except (tarfile.TarError, OSError, EOFError) as exc:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise ApiError(400, f"not a readable .tar.gz: {exc}") from exc
-
-    entries = list(unpacked.iterdir())
-    # Archives usually carry one top-level folder; use its contents so the skill
-    # does not end up nested as <name>/<name>/SKILL.md.
-    root = entries[0] if len(entries) == 1 and entries[0].is_dir() else unpacked
-
-    skill_md = root / "SKILL.md"
-    if not skill_md.is_file():
-        shutil.rmtree(staging, ignore_errors=True)
-        raise ApiError(400, "no SKILL.md at the top level of the archive")
-
-    if name is None:
-        declared = frontmatter_field(skill_md, "name")
-        # The wrapping folder is the fallback, and only when there was one.
-        fallback = root.name if root is not unpacked else None
-        name = declared or fallback
-        if not name:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise ApiError(
-                400,
-                "the archive's SKILL.md has no `name:` and it has no top-level "
-                "folder to take one from; pass ?name= instead",
-            )
         try:
-            safe_name(name)
-        except ApiError:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise ApiError(400, f"the name in SKILL.md is not usable: {name!r}") from None
+            with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+                check_archive(tar)
+                # filter="data" rejects absolute paths, traversal and special files.
+                tar.extractall(unpacked, filter="data")
+        except (tarfile.TarError, OSError, EOFError) as exc:
+            raise ApiError(400, f"not a readable .tar.gz: {exc}") from exc
 
-    target = skills / name
+        entries = list(unpacked.iterdir())
+        # Archives usually carry one top-level folder; use its contents so the skill
+        # does not end up nested as <name>/<name>/SKILL.md.
+        root = entries[0] if len(entries) == 1 and entries[0].is_dir() else unpacked
 
-    # A folder cannot be renamed over a symlink, whatever it points at.
-    if target.is_symlink():
-        target.unlink()
-    # The old one goes only once the new one is in its place.
-    replaced = staging / "replaced"
-    if target.exists():
-        os.rename(target, replaced)
-    try:
-        os.rename(root, target)
-    except OSError:
-        if replaced.exists():
-            os.rename(replaced, target)
-        raise
+        skill_md = root / "SKILL.md"
+        if not skill_md.is_file():
+            raise ApiError(400, "no SKILL.md at the top level of the archive")
+
+        if name is None:
+            # The wrapping folder is the fallback, and only when there was one.
+            fallback = root.name if root is not unpacked else None
+            name = frontmatter_field(skill_md, "name") or fallback
+            if not name:
+                raise ApiError(
+                    400,
+                    "the archive's SKILL.md has no `name:` and it has no top-level "
+                    "folder to take one from; pass ?name= instead",
+                )
+            if not SAFE_NAME.fullmatch(name):
+                raise ApiError(400, f"the name in SKILL.md is not usable: {name!r}")
+
+        target = skills / name
+
+        # A folder cannot be renamed over a symlink, whatever it points at.
+        if target.is_symlink():
+            target.unlink()
+        # The old one goes only once the new one is in its place.
+        replaced = staging / "replaced"
+        if target.exists():
+            os.rename(target, replaced)
+        try:
+            os.rename(root, target)
+        except OSError:
+            if replaced.exists():
+                os.rename(replaced, target)
+            raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 

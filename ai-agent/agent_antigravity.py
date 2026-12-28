@@ -11,6 +11,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import tarfile
 import threading
@@ -37,6 +38,7 @@ from common import (
     mcp_summary,
     mcp_transport,
     read_json,
+    read_lines,
     read_object,
     safe_name,
     tool_target,
@@ -329,18 +331,6 @@ def session_stamp(session: str) -> int | None:
     return path.stat().st_mtime_ns if path.is_file() else None
 
 
-def read_lines(path: Path) -> list[dict]:
-    """The records of an NDJSON file; the last one may be half-written while a turn runs."""
-    records = []
-    with contextlib.suppress(OSError), path.open(errors="replace") as handle:
-        for line in handle:
-            with contextlib.suppress(ValueError):
-                record = json.loads(line)
-                if isinstance(record, dict):
-                    records.append(record)
-    return records
-
-
 def stream_steps(bookkeeping: Path) -> list[dict]:
     return [
         step
@@ -383,20 +373,20 @@ def stream_result(bookkeeping: Path) -> dict | None:
         return None
     last = results[-1]
     text = str(last.get("response") or "").strip()
+    refused = sorted({str(action.get("action")) for action in last.get("denied_actions") or []})
     error = None
     if last.get("status") != "SUCCESS":
         error = str(last.get("error") or f"the turn ended as {last.get('status')}")
-    elif not text and last.get("denied_actions"):
+    elif not text and refused:
         # agy calls this a success. Nothing was done and nothing was said, so it is not.
-        refused = {str(action.get("action")) for action in last["denied_actions"]}
-        error = f"the turn was not allowed to use: {', '.join(sorted(refused))}"
+        error = f"the turn was not allowed to use: {', '.join(refused)}"
         if "command" in refused and not ALLOW_COMMANDS:
             error += " (see the option antigravity_allow_commands)"
     return {
         "result": error or text,
         "is_error": error is not None,
         "session_id": last.get("conversation_id"),
-        "refused": sorted({str(a.get("action")) for a in last.get("denied_actions") or []}),
+        "refused": refused,
     }
 
 
@@ -644,8 +634,7 @@ def install(target: str) -> subprocess.CompletedProcess:
             if member is None:
                 return subprocess.CompletedProcess([], 1, "", "no program in the archive")
             with fresh.open("wb") as file:
-                while chunk := member.read(1024 * 1024):
-                    file.write(chunk)
+                shutil.copyfileobj(member, file)
         fresh.chmod(0o755)
         os.replace(fresh, LOCAL_BIN / BINARY)
     finally:

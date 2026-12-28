@@ -109,6 +109,20 @@ def read_json(path: Path, default=None):
         return default
 
 
+def read_lines(path: Path, containing: str = "") -> Iterator[dict]:
+    """The records of an NDJSON file; the last one may be half-written while a turn runs."""
+    with contextlib.suppress(OSError), path.open(errors="replace") as handle:
+        for line in handle:
+            if containing not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                yield record
+
+
 def write_json(path: Path, data: dict) -> None:
     """Atomic: a poller reads either the old file or the new one, never half.
 
@@ -116,9 +130,7 @@ def write_json(path: Path, data: dict) -> None:
     measured at 40% of reads under contention — and a power cut left the file
     corrupt for good.
     """
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    os.replace(tmp, path)
+    write_text_atomic(path, json.dumps(data, indent=2))
 
 
 OPTIONS = read_json(OPTIONS_PATH, {}) or {}

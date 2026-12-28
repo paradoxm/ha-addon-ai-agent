@@ -37,6 +37,7 @@ from common import (
     mcp_summary,
     mcp_transport,
     read_json,
+    read_object,
     safe_name,
     tool_target,
     write_json,
@@ -226,7 +227,7 @@ def turn_settings(job: dict) -> dict:
 
     `--settings` replaces a key whole, so the saved rules are laid in rather than lost.
     """
-    saved = (read_json(SETTINGS_PATH, {}) or {}).get("permissions")
+    saved = read_object(SETTINGS_PATH).get("permissions")
     rules = dict(saved) if isinstance(saved, dict) else {}
     tools = job.get("tools")
     always: tuple[str, ...]

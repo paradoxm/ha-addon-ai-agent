@@ -227,3 +227,16 @@ def test_the_loop_clears_up_after_an_earlier_run_and_survives_a_failure(
 
     assert not left.exists()
     assert "nothing started ahead: ZeroDivisionError" in capsys.readouterr().out
+
+
+def test_an_agent_with_broken_settings_does_not_stop_the_rest(addon, client):
+    run(client)
+    path = addon.agent_antigravity.SETTINGS_PATH
+    before = path.read_text() if path.exists() else None
+    path.write_text("{,}")
+    try:
+        keep()
+    finally:
+        path.unlink() if before is None else path.write_text(before)
+
+    assert not ready.WAITING

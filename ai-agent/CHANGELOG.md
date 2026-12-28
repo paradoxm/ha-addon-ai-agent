@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.1
+
+- Fixed: a typo in Claude Code's `settings.json` could cost the whole file, and one in
+  Antigravity's quietly dropped its rules. Now the file is left alone, the console says what
+  is wrong with it, and Antigravity refuses the turn.
+- Fixed: a skill could be lost when its update failed, and two installs at once spoiled
+  each other.
+- Fixed: two MCP servers switched at the same time could lose the settings of one.
+- Fixed: the console was stuck on a conversation its agent had already deleted; the next
+  message now starts a new one.
+- Fixed: a request without the token slowed down the next answers.
+- Fixed: a note deleted while it was being patched could come back.
+- The list of MCP servers no longer shows a server's options, which may hold a key.
+
 ## 1.4.0
 
 - **Conversations opened by other programs are deleted thirty days after their last turn**,

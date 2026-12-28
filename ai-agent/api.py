@@ -73,6 +73,7 @@ from common import (
     now,
     parse_when,
     read_json,
+    read_object,
     safe_name,
     when_for_people,
     write_json,
@@ -81,7 +82,6 @@ from common import (
 
 PORT = 7682
 READ_AT_START = ("settings", "files", "mcp", "skills")
-# Polled before each run by anything driving the API, and it changes slowly.
 
 
 # Once a day: releases do not land more often than that, and each check spawns the
@@ -130,7 +130,7 @@ GUARD_LIMITS = bool(OPTIONS.get("guard_limits", True))
 
 CHAT_STATE_PATH = DATA / "chat.json"
 # Whose work it is when a request does not say. A caller written for the Claude Code add-on
-# names nobody, so this starts as Claude and the console's own choice does not change it.
+# names nobody; the options say who answers it, and the console's own choice does not.
 DEFAULT_AGENT = str(OPTIONS.get("default_agent") or next(iter(AGENTS)))
 
 # A textarea is not a file editor. ~/.claude.json grows with every folder Claude Code
@@ -275,8 +275,9 @@ def patch_state(key: str, patch: dict) -> dict:
 
 def forget_state(key: str) -> dict:
     path = state_path(key)
-    existed = path.is_file()
-    path.unlink(missing_ok=True)
+    with STATE_LOCK:
+        existed = path.is_file()
+        path.unlink(missing_ok=True)
     return {"key": key, "existed": existed}
 
 
@@ -341,7 +342,7 @@ def write_editable(agent: str, key: str, text: str) -> dict:
 
 def read_settings(agent: str) -> dict:
     with AGENTS[agent].ACCOUNT.acting():
-        return read_json(AGENTS[agent].SETTINGS_PATH, {}) or {}
+        return read_object(AGENTS[agent].SETTINGS_PATH)
 
 
 def write_settings(agent: str, text: str) -> dict:
@@ -726,6 +727,10 @@ def create_job(payload: dict) -> dict:
     # conversation that is gets settled when this one starts.
     if chat and source == "console" and not resume:
         resume = current_session(agent_name)
+        # A CLI deletes old conversations by itself, and the message would only fail.
+        if resume and not agent.has_session(resume):
+            set_current_session(None, agent_name)
+            resume = None
 
     model = str(payload.get("model") or agent.DEFAULT_MODEL)
     if not SAFE_MODEL.fullmatch(model):
@@ -1802,11 +1807,17 @@ def check_archive(tar: tarfile.TarFile) -> None:
         raise ApiError(413, "archive expands to more than 512 mb")
 
 
+# Every install unpacks into the same folder.
+SKILLS_LOCK = threading.Lock()
+# Switching a server is a read, a run of the CLI and a write, of files all servers share.
+MCP_LOCK = threading.Lock()
+
+
 def install_skill(archive: bytes, name: str | None, agents: list[str]) -> dict:
     """Give each of these agents its own copy: neither can open the other's folder."""
     installed: dict = {}
     for agent in agents:
-        with AGENTS[agent].ACCOUNT.acting():
+        with SKILLS_LOCK, AGENTS[agent].ACCOUNT.acting():
             installed = _install_skill(AGENTS[agent].SKILLS_DIR, archive, name)
     print(f"[api] installed skill {installed['name']} for {', '.join(agents)}", flush=True)
     return installed
@@ -1871,13 +1882,21 @@ def _install_skill(skills: Path, archive: bytes, name: str | None) -> dict:
 
     target = skills / name
 
-    # rmtree does not remove a symlink, and shutil.move would then follow it and
-    # write the skill inside whatever it points at.
+    # A folder cannot be renamed over a symlink, whatever it points at.
     if target.is_symlink():
         target.unlink()
-    shutil.rmtree(target, ignore_errors=True)
-    shutil.move(str(root), str(target))
-    shutil.rmtree(staging, ignore_errors=True)
+    # The old one goes only once the new one is in its place.
+    replaced = staging / "replaced"
+    if target.exists():
+        os.rename(target, replaced)
+    try:
+        os.rename(root, target)
+    except OSError:
+        if replaced.exists():
+            os.rename(replaced, target)
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
     return skill_meta(target)
 
@@ -1926,7 +1945,12 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, payload, content_type="application/json", filename=None):
         # What a CLI reads as it starts has changed, so none that has started is current. Before
         # the answer: whoever gets it may ask for a turn at once.
-        if self.command != "GET" and self.path.lstrip("/").startswith(READ_AT_START):
+        # Not for a stranger, who has changed nothing.
+        if (
+            status != 401
+            and self.command != "GET"
+            and self.path.lstrip("/").startswith(READ_AT_START)
+        ):
             for name in AGENTS:
                 ready.clear(name)
         if content_type == "application/json":
@@ -1957,7 +1981,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorised(self) -> bool:
         header = self.headers.get("Authorization", "")
-        return hmac.compare_digest(header, f"Bearer {API_TOKEN}")
+        return hmac.compare_digest(header.encode("latin-1"), f"Bearer {API_TOKEN}".encode())
 
     def _body(self) -> bytes:
         if self.headers.get("Transfer-Encoding"):
@@ -2236,7 +2260,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = self._json_body()
             if not isinstance(payload.get("enabled"), bool):
                 raise ApiError(400, "'enabled' must be true or false")
-            return self._send(200, agent.set_mcp_enabled(parts[1], payload["enabled"]))
+            with MCP_LOCK:
+                switched = agent.set_mcp_enabled(parts[1], payload["enabled"])
+            return self._send(200, switched)
 
         if parts == ["skills"]:
             if method == "GET":

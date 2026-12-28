@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from agents import AGENTS
-from common import DATA, OPTIONS, read_json, write_json
+from common import DATA, OPTIONS, ApiError, read_json, write_json
 
 # How many to keep in all, each a CLI process of a few hundred megabytes. 0 keeps none.
 option = OPTIONS.get("ready_processes")
@@ -207,7 +207,10 @@ def keep(may_start) -> None:
         cli = AGENTS[way["agent"]]
         if way["agent"] in able:
             job = {**way, "id": "ready", "prompt": ""}
-            argv, _ = cli.turn(job, cli.ACCOUNT.chat_dir, resume)
+            try:
+                argv, _ = cli.turn(job, cli.ACCOUNT.chat_dir, resume)
+            except ApiError:
+                continue  # the turn itself will say what is wrong
             targets.append((way, argv, resume))
     discard(
         lambda each: (

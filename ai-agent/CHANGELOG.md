@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Fixed: after the first install the console said "Updated null → …".
+
 ## 1.5.0
 
 For programs that use the API:

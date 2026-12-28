@@ -103,18 +103,7 @@ def run(argv: list) -> int:
                 "timestamp": "2026-01-01T00:00:03.000Z",
             },
         )
-        emit(
-            {
-                "type": "result",
-                "subtype": "success",
-                "is_error": False,
-                "result": "",
-                "session_id": session,
-                "num_turns": 0,
-            }
-        )
-        return 0
-    if prompt.startswith("/compact"):
+    if rename or prompt.startswith("/compact"):
         emit(
             {
                 "type": "result",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2
+
+- Shorter code in the server and the console; nothing works differently.
+
 ## 1.4.1
 
 - Fixed: a typo in Claude Code's `settings.json` could cost the whole file, and one in

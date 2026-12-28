@@ -741,24 +741,6 @@ button { font-family: var(--mono); cursor: pointer; }
     50% { opacity: 0.45; }
 }
 
-/* ------------------------------------------------------- reduced motion */
-
-/* One place, so a new animation cannot quietly escape it. `pulse` on a running
-   job is the longest-lived of them and was the one that got missed. */
-@media (prefers-reduced-motion: reduce) {
-    .reveal,
-    .skill__body,
-    .progress--busy,
-    .pill.is-running,
-    .turn__body--working span,
-    .caret,
-    .masthead__tools,
-    .drawer::before,
-    .to-latest {
-        animation: none;
-    }
-}
-
 /* -------------------------------------------------------- history overlay */
 
 .overlay {
@@ -797,6 +779,8 @@ button { font-family: var(--mono); cursor: pointer; }
     padding: 18px 20px 12px;
     border-bottom: 1px solid var(--rule);
 }
+
+.sheet > .banner { margin: 14px 20px 0; }
 
 .sheet__search {
     margin: 14px 20px 4px;
@@ -1115,12 +1099,15 @@ button { font-family: var(--mono); cursor: pointer; }
 .session__act:focus-visible { opacity: 1; }
 
 @media (hover: none) {
-    .session__act { opacity: 1; }
+    .session__act { opacity: 1; width: 44px; height: 44px; }
 }
 
 /* Armed: the second press is the one that deletes, and it should look like it. */
 .session__act.is-armed {
     opacity: 1;
+    width: auto;
+    padding: 0 8px;
+    font-size: 11px;
     color: var(--bad);
     border-color: var(--bad);
 }
@@ -1731,3 +1718,23 @@ button { font-family: var(--mono); cursor: pointer; }
 
 .meter__fill--close { background: var(--amber); }
 .meter__fill--spent { background: var(--bad); }
+
+/* ------------------------------------------------------- reduced motion */
+
+/* One place, and the last one, so that no rule after it brings an animation back. `pulse`
+   on a running job is the longest-lived of them and was the one that got missed. */
+@media (prefers-reduced-motion: reduce) {
+    .reveal,
+    .skill__body,
+    .progress--busy,
+    .pill.is-running,
+    .turn__body--working span,
+    .caret,
+    .masthead__tools,
+    .drawer::before,
+    .to-latest,
+    .overlay,
+    .sheet {
+        animation: none;
+    }
+}

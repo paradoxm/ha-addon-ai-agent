@@ -706,3 +706,15 @@ def test_a_turn_can_be_frozen_the_moment_it_is_reported_running(
     assert frozen.json["paused"] is True
     client.send_json("POST", f"/jobs/{job['id']}/cancel")
     wait_for_status(client, job["id"], "failed")
+
+
+def test_a_refusal_says_to_a_program_when_to_come_back(addon, client, monkeypatch):
+    monkeypatch.setattr(addon, "GUARD_LIMITS", True)
+    usage_says(addon, monkeypatch, 99.0, back_in_hours=2)
+
+    answer = client.send_json("POST", "/jobs", {"prompt": "x", "agent": "claude", "start": True})
+
+    assert answer.status == 429
+    assert (answer.json["code"], answer.json["window"]) == ("limits", "session")
+    assert addon.parse_when(answer.json["resets_at"])
+    assert 7000 < int(answer.headers["Retry-After"]) <= 7200

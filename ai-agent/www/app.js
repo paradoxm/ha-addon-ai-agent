@@ -138,7 +138,26 @@
         els.toLatest.hidden = true;
     }
 
+    const SHEETS = document.querySelectorAll(".overlay");
+    // What a sheet covers. The error line is not among them: it goes where it can be seen.
+    const COVERED = document.querySelectorAll("body > :not(.overlay):not(script):not(#error-banner)");
+
+    function openSheet(sheet) {
+        sheet.hidden = false;
+        for (const part of COVERED) part.toggleAttribute("inert", true);
+    }
+
+    function closeSheet(sheet, opener) {
+        if (sheet.contains(els.errorBanner)) showError("");
+        sheet.hidden = true;
+        for (const part of COVERED) part.toggleAttribute("inert", false);
+        opener.focus();
+    }
+
     function showError(message) {
+        const open = [...SHEETS].find((sheet) => !sheet.hidden);
+        const above = open ? open.querySelector(".sheet__head") : els.limitsBanner;
+        if (above.nextElementSibling !== els.errorBanner) above.after(els.errorBanner);
         els.errorBanner.textContent = message;
         els.errorBanner.hidden = !message;
     }
@@ -168,6 +187,8 @@
         if (!response.ok) {
             throw new Error((payload && payload.error) || `HTTP ${response.status}`);
         }
+        // Something was done, so what went wrong before it is old news.
+        if (options.method) showError("");
         return payload;
     }
 
@@ -224,6 +245,7 @@
         controlsBuilt = false;
         updateRequested = false;
         els.settingsJson.value = "";
+        for (const editor of Object.values(EDITORS)) editor.forget();
         loadSkills();
         els.limitsBanner.hidden = true;
         loadHealth();
@@ -532,7 +554,6 @@
     const ICONS = {
         rename: "M2.5 13.5V11l7.4-7.4 2.5 2.5L5 13.5H2.5zM10.9 2.1l1.6-1.6 2.5 2.5-1.6 1.6z",
         delete: "M2.5 4.5h11M6 4.5V2.5h4v2M4.3 4.5l.7 9.2h6l.7-9.2M6.6 7v4M9.4 7v4",
-        sure: "M2.8 8.6l3.4 3.4L13.2 5",
         confirm: "M2.5 8.5L6 12l7.5-8",
     };
 
@@ -554,10 +575,6 @@
         button.setAttribute("aria-label", label);
         button.append(iconSvg(kind));
         return button;
-    }
-
-    function setIcon(button, kind) {
-        button.replaceChildren(iconSvg(kind));
     }
 
     function turnElement(role, text, at, failed = false) {
@@ -663,9 +680,11 @@
     }
 
     function closeNotices() {
-        els.noticesOverlay.hidden = true;
-        els.notices.focus();
+        closeSheet(els.noticesOverlay, els.notices);
     }
+
+    // The nodes of the transcript, each under what it says.
+    let drawn = new Map();
 
     function renderChat(chat) {
         const turns = chat.turns || [];
@@ -678,29 +697,42 @@
         renderTitle(chat);
         els.transcriptEmpty.hidden = turns.length > 0 || pending.length > 0 || Boolean(failed);
 
-        const nodes = turns.map((t) => turnElement(t.role, t.text, t.at));
+        const nodes = new Map();
+        // What is on the page and still true stays as it is: rebuilt on every poll, it lost the
+        // reader's selection and the keyboard's place each time.
+        const add = (key, build) => {
+            const name = `${nodes.size} ${key}`;
+            nodes.set(name, drawn.get(name) || build());
+            return nodes.get(name);
+        };
+        const addTurn = (role, text, at, bad = false) => add(
+            JSON.stringify([role, text, at && formatDate(at), bad]),
+            () => turnElement(role, text, at, bad),
+        );
+        for (const { role, text, at } of turns) addTurn(role, text, at);
 
         // The CLI writes the user message into its transcript as soon as the turn
         // starts, so rendering the running job's prompt as well showed it twice.
         const lastUser = [...turns].reverse().find((t) => t.role === "user");
         if (running && !running.command) {
             if (!lastUser || lastUser.text.trim() !== (running.prompt || "").trim()) {
-                nodes.push(turnElement("user", running.prompt, running.created_at));
+                addTurn("user", running.prompt, running.created_at);
             }
-            nodes.push(workingElement(running));
+            showPartial(
+                add(`working ${running.id} ${running.paused}`, () => workingElement(running)),
+                running.partial || "",
+            );
         } else if (running) {
-            nodes.push(commandNotice(running, true));
+            add(`command ${running.id}`, () => commandNotice(running, true));
         }
 
         if (failed && !running) {
             if (failed.command) {
-                nodes.push(commandNotice(failed, false));
+                add(`failed ${failed.id}`, () => commandNotice(failed, false));
             } else {
                 const alreadyThere = lastUser && lastUser.text.trim() === (failed.prompt || "").trim();
-                if (!alreadyThere) nodes.push(turnElement("user", failed.prompt, failed.created_at));
-                nodes.push(
-                    turnElement("agent", failed.error || "The run failed.", failed.finished_at, true),
-                );
+                if (!alreadyThere) addTurn("user", failed.prompt, failed.created_at);
+                addTurn("agent", failed.error || "The run failed.", failed.finished_at, true);
             }
         }
 
@@ -709,15 +741,23 @@
         // by the next poll, which forced the view down for as long as the turn ran.
         const following = followTail || atTail();
 
-        els.transcript.replaceChildren(els.transcriptEmpty, ...nodes);
-        if (following) scrollToTail();
-        els.toLatest.hidden = following || (turns.length === 0 && !running);
+        for (const [key, node] of drawn) if (!nodes.has(key)) node.remove();
+        drawn = nodes;
+        let last = els.transcriptEmpty;
+        for (const node of nodes.values()) {
+            if (last.nextElementSibling !== node) last.after(node);
+            last = node;
+        }
 
         renderQueue(queued);
         renderContext(chat, Boolean(running));
         renderNotices(chat.notices || []);
         // The bar carries both, and either one on its own is reason to show it.
         els.contextbar.hidden = !chat.context && notices.length === 0 && els.compact.hidden;
+
+        // Only now: the rows above take their height from the transcript.
+        if (following) scrollToTail();
+        els.toLatest.hidden = following || (turns.length === 0 && !running);
 
         // Sending stays available: another message simply joins the queue, the way the
         // terminal accepts one while the agent is still working.
@@ -789,6 +829,8 @@
     // control, and pulsing dots until the first words come through.
     function workingElement(job) {
         const turn = make("article", "turn turn--agent turn--working");
+        // Read out once it is finished, not at every word.
+        turn.setAttribute("aria-live", "off");
 
         const head = make("header", "turn__head");
 
@@ -817,30 +859,26 @@
                     await api(`jobs/${encodeURIComponent(job.id)}/resume`, { method: "POST" });
                 } catch (error) {
                     showError(`Could not let it go: ${error.message}`);
-                    letGo.disabled = false;
                 }
+                letGo.disabled = false;
                 loadChat();
             });
             head.append(letGo);
         }
         head.append(cancel);
 
-        const body = document.createElement("div");
-        if (job.partial) {
-            body.className = "turn__body";
-            body.textContent = job.partial;
-            body.append(make("span", "caret"));
-        } else {
-            body.className = "turn__body turn__body--working";
-            body.append(
-                document.createElement("span"),
-                document.createElement("span"),
-                document.createElement("span"),
-            );
-        }
+        const body = make("div", "turn__body turn__body--working");
+        body.append(make("span", ""), make("span", ""), make("span", ""));
 
         turn.append(head, body);
         return turn;
+    }
+
+    function showPartial(turn, text) {
+        const body = turn.querySelector(".turn__body");
+        if (body.textContent === text) return;
+        body.className = "turn__body";
+        body.replaceChildren(text, make("span", "caret"));
     }
 
     // Shared by the button and by Esc, which is what the terminal uses.
@@ -873,6 +911,10 @@
     // Queued messages sit below the transcript, visibly not yet the agent's: it has not
     // seen them, and will pick them up in order when the current turn finishes.
     function renderQueue(queued) {
+        // Drawn again only when it has changed, for the same reason as the transcript.
+        const waiting = queued.map((job) => `${job.id} ${job.status}`).join();
+        if (els.queue.dataset.waiting === waiting) return;
+        els.queue.dataset.waiting = waiting;
         if (!queued.length) {
             els.queue.hidden = true;
             els.queue.replaceChildren();
@@ -1034,14 +1076,18 @@
                 let armed = null;
                 const disarm = () => {
                     armed = null;
-                    setIcon(drop, "delete");
+                    drop.replaceChildren(iconSvg("delete"));
                     drop.title = "Delete this conversation";
+                    drop.setAttribute("aria-label", drop.title);
                     drop.classList.remove("is-armed");
                 };
-                drop.addEventListener("click", async () => {
+                drop.addEventListener("click", async (event) => {
+                    // The second half of a double tap was not an answer to the question.
+                    if (event.detail > 1) return;
                     if (!armed) {
-                        setIcon(drop, "sure");
+                        drop.textContent = "delete?";
                         drop.title = "Press again to delete — there is no undo";
+                        drop.setAttribute("aria-label", drop.title);
                         drop.classList.add("is-armed");
                         // Disarmed on its own: a button left saying "sure?" is a trap for
                         // whoever comes back to the page later.
@@ -1124,12 +1170,11 @@
     }
 
     function closeHistory() {
-        els.overlay.hidden = true;
-        els.history.focus();
+        closeSheet(els.overlay, els.history);
     }
 
     els.history.addEventListener("click", async () => {
-        els.overlay.hidden = false;
+        openSheet(els.overlay);
         els.historySearch.value = "";
         els.historyList.replaceChildren();
         els.historySearch.focus();
@@ -1138,8 +1183,8 @@
             sessions = data.sessions || [];
             renderHistory();
         } catch (error) {
-            showError(`Could not list conversations: ${error.message}`);
             closeHistory();
+            showError(`Could not list conversations: ${error.message}`);
         }
     });
 
@@ -1157,7 +1202,7 @@
             notices.map(noticeKey).filter((key) => !seen.has(key)),
         );
 
-        els.noticesOverlay.hidden = false;
+        openSheet(els.noticesOverlay);
         renderNoticesList();
         els.noticesClose.focus();
 
@@ -1226,8 +1271,7 @@
             if (!els.settingsJson.value) loadSettings();
         }
         if (which === "mcp") loadMcp();
-        if (which === "memory") EDITORS.memory.load();
-        if (which === "config") EDITORS.config.load();
+        if (which in EDITORS) EDITORS[which].open();
         if (which === "usage") loadUsage();
         if (which === "updates") {
             // The binary's resolved path is the one fact /health does not carry.
@@ -1303,13 +1347,13 @@
     });
 
     function closeSettings() {
-        els.settings.hidden = true;
-        els.settingsOpen.focus();
+        closeSheet(els.settings, els.settingsOpen);
     }
 
     els.settingsOpen.addEventListener("click", () => {
-        els.settings.hidden = false;
+        openSheet(els.settings);
         showTab("usage");
+        $("tab-usage").focus();
         loadSkills();
     });
 
@@ -1436,6 +1480,7 @@
             showError(`${file.name} is ${formatBytes(file.size)}; the limit is 256 mb.`);
             return;
         }
+        showError("");
         picked = file;
         els.dropText.textContent = `${file.name} · ${formatBytes(file.size)}`;
         els.drop.classList.add("is-loaded");
@@ -1497,12 +1542,24 @@
         const path = $(`${key}-path`);
         const saveButton = $(`${key}-save`);
         const format = $(`${key}-format`);
+        // As last read or saved: a text that differs from it is somebody's work.
+        let known = "";
 
         const editor = {
+            open: () => {
+                if (text.value === known) return editor.load();
+                setStatus(status, "Your changes are not saved yet.");
+            },
+
+            forget: () => {
+                known = text.value = "";
+            },
+
             load: async () => {
                 try {
                     const file = await api(mine(`files/${key}`));
                     text.value = file.text;
+                    known = text.value;
                     path.textContent = file.exists
                         ? file.path
                         : `${file.path} — not written yet`;
@@ -1536,8 +1593,10 @@
                 const label = saveButton.textContent;
                 saveButton.disabled = true;
                 saveButton.textContent = "Saving…";
+                const sent = text.value;
                 try {
-                    await api(mine(`files/${key}`), { method: "PUT", body: text.value });
+                    await api(mine(`files/${key}`), { method: "PUT", body: sent });
+                    known = sent;
                     setStatus(status, "Saved.", "ok");
                 } catch (error) {
                     setStatus(status, error.message, "bad");

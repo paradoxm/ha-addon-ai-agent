@@ -286,10 +286,12 @@ class Account:
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, **details: Any):
         super().__init__(message)
         self.status = status
         self.message = message
+        # What a program needs to act on it: `code`, and whatever goes with that one.
+        self.details = details
 
 
 def read_object(path: Path) -> dict:

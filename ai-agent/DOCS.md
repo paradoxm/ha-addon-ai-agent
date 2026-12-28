@@ -98,7 +98,10 @@ the agent's own sessions, so a conversation started here continues in the termin
 - **Enter** sends, **Shift+Enter** starts a new line.
 - The reply streams in as it is written. **Cancel** on the in-flight reply stops it,
   which is what `Esc` does in the terminal.
-- Sending while the agent is still answering **queues** the message. Queued messages
+- Sending while Claude Code is still answering adds the message to that answer: it is read
+  after the tool call under way, and until then it is listed under the composer. For
+  Antigravity, after `/compact`, or with another model, effort or permission mode chosen,
+  the message is **queued** as a turn of its own. Queued messages
   are listed under the composer in the order they will run, and each belongs to the
   conversation it was written in, whichever one is open by the time its turn comes.
   Only a message sent before a new conversation has answered for the first time joins
@@ -382,7 +385,8 @@ answers `503` and says so.
 | `DELETE` | `/chat/sessions/<id>` | Delete a conversation — its transcript, which is the only place it lives |
 | `POST` | `/chat/compact` | Runs `/compact` on the current conversation |
 | `POST` | `/jobs` | `{"agent": …, "prompt": …, "model": …, "start": true}` |
-| `PUT` | `/jobs/<id>/files/<name>` | Upload an input file; body is the raw file |
+| `PUT` | `/jobs/<id>/files/<name>` | Upload an input file, until the job ends; body is the raw file |
+| `POST` | `/jobs/<id>/messages` | `{"text": …}` — say something more to a job that has not ended |
 | `POST` | `/jobs/<id>/start` | Queue a job created without `start` |
 | `POST` | `/jobs/<id>/cancel` | Stop a run, or drop it from the queue |
 | `POST` | `/jobs/<id>/pause` | Freeze the run and its subagents. Spends nothing, loses nothing, and the timeout stops counting |
@@ -409,9 +413,24 @@ shows someone who is waiting: a long run is often quiet for minutes at a time.
 A job somebody stopped ends as `failed` too, with `cancelled: true`, which tells it from one
 that went wrong.
 
+**Saying more to a running job.** `POST /jobs/<id>/messages` with `{"text": "…"}`, up to 100 000
+characters, answers `200` with `{"job", "status", "message": {"id", "text", "at", "heard"}}`.
+The agent reads it after the tool call it is in, or, if it was just finishing, right after that
+answer; a job that has not started gets it when it does. Either way the job ends only once it has
+answered, and `result` is its reply after the last message; should it end without having read one,
+it is `failed`. `messages` in the job lists them, and `heard` says which the agent has read.
+`{job_dir}` works in the text too, so upload a file first and then name it. The call has no
+`request_id`: when its answer is lost, look in `messages` before sending again.
+
+It is refused with `409` and a `code`: `not_running` when the job has ended, is just ending or is
+being stopped, and `not_supported` for Antigravity, a `lean` job and `/compact`. After either,
+send the message as the next turn. A job may still be `running` for a while after it stopped
+taking messages, when it left work in the background.
+
 **Errors.** Every refusal is `{"error": "…"}`, a sentence for a person. The ones a program can do
 something about have a `code` as well: `limits` (`429`, with `window`, `resets_at` and a
-`Retry-After` header), `not_installed` and `not_signed_in` (both `503`).
+`Retry-After` header), `not_installed` and `not_signed_in` (both `503`), `not_running` and
+`not_supported` (both `409`).
 
 **Sending again.** When the answer to a `POST /jobs` or `POST /chat` is lost, send the same body
 again with the same `request_id`, a string of your own of up to 100 letters, digits and `._:-`.

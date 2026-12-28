@@ -123,15 +123,13 @@ def test_cancelling_a_turn_that_has_already_finished_is_refused(fresh_conversati
     assert "already done" in answer.json["error"]
 
 
-def test_a_message_sent_while_claude_is_answering_waits_its_turn(
-    fresh_conversation, stub_behaviour
-):
+def test_a_message_for_another_model_waits_its_turn(fresh_conversation, stub_behaviour):
     client = fresh_conversation
     stub_behaviour("STUB_SLEEP", "12")
     occupying = send_message(client, "occupies the CLI")
     wait_for_status(client, occupying["id"], "running")
 
-    waiting = send_message(client, "waits in the queue")
+    waiting = send_message(client, "waits in the queue", model="haiku")
 
     queue = client.get("/chat").json["pending"]
     assert [job["id"] for job in queue] == [occupying["id"], waiting["id"]]
@@ -146,7 +144,7 @@ def test_a_queued_message_can_be_dropped_before_it_ever_starts(fresh_conversatio
     stub_behaviour("STUB_SLEEP", "12")
     occupying = send_message(client, "occupies the CLI")
     wait_for_status(client, occupying["id"], "running")
-    waiting = send_message(client, "never runs")
+    waiting = send_message(client, "never runs", model="haiku")
 
     answer = client.send_json("POST", f"/jobs/{waiting['id']}/cancel")
 

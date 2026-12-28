@@ -280,6 +280,22 @@ class ApiError(Exception):
         self.message = message
 
 
+def read_object(path: Path) -> dict:
+    """A settings file somebody edits by hand: {} when there is none, refused when it is broken.
+
+    Taken for empty, a file with a typo in it would lose its rules, or be written over.
+    """
+    try:
+        value = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError as exc:
+        raise ApiError(409, f"{path} is not valid JSON, fix it in the terminal: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ApiError(409, f"{path} must hold a JSON object")
+    return value
+
+
 def safe_name(name: str) -> str:
     """Reject anything that could escape the directory it is joined onto."""
     if not SAFE_NAME.fullmatch(name):
@@ -322,10 +338,6 @@ def is_newer(candidate: str | None, current: str | None) -> bool:
 
 
 # --------------------------------------------------------------------------- #
-# skills
-# --------------------------------------------------------------------------- #
-
-# --------------------------------------------------------------------------- #
 # MCP servers
 # --------------------------------------------------------------------------- #
 
@@ -344,13 +356,18 @@ def mcp_summary(definition: dict) -> str:
     An MCP definition carries `env` and `headers`, which is where API keys live, and
     a URL's query string is another place people put them. None of that is returned:
     the point of the list is which servers exist, not what they are authenticated
-    with.
+    with. A key may be an argument too, so those are shown only up to the program's name.
     """
     url = definition.get("url")
     if url:
         return str(url).split("?")[0]
     parts = [str(definition.get("command") or "")]
-    parts += [str(argument) for argument in definition.get("args") or []]
+    for argument in map(str, definition.get("args") or []):
+        if argument.startswith("--") or re.search(r"[=\s]", argument):
+            break
+        parts.append(argument)
+        if not argument.startswith("-"):
+            break
     return " ".join(part for part in parts if part)[:200]
 
 

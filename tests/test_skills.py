@@ -1,7 +1,9 @@
 """Installing, replacing, downloading and removing skills."""
 
 import io
+import os
 import tarfile
+import threading
 
 import pytest
 from conftest import tar_skill
@@ -256,3 +258,38 @@ def test_a_skill_whose_frontmatter_is_unterminated_still_lists(addon, client):
 
     assert answer.status == 200
     assert answer.json["description"] is None
+
+
+def test_two_skills_installed_at_once_do_not_spoil_each_other(client):
+    names = ["first-of-two", "second-of-two"]
+    files = {f"{n}.txt": "x" for n in range(200)}
+    answers = []
+
+    def several(name):
+        for _ in range(5):
+            answers.append(install(client, tar_skill(name=name, extra_files=files)).status)
+
+    workers = [threading.Thread(target=several, args=(name,)) for name in names]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=30)
+
+    assert answers == [201] * 10
+
+
+def test_a_skill_whose_update_fails_stays_as_it_was(addon, client, monkeypatch):
+    install(client, tar_skill(name="kept", extra_files={"old.txt": "still here"}))
+    rename = os.rename
+
+    def refuse_the_new_one(source, target):
+        if "unpacked" in str(source):
+            raise OSError("no")
+        rename(source, target)
+
+    monkeypatch.setattr(addon.os, "rename", refuse_the_new_one)
+
+    assert install(client, tar_skill(name="kept")).status == 500
+    assert install(client, tar_skill(name="never-there")).status == 500
+    assert (addon.agent_claude.SKILLS_DIR / "kept" / "old.txt").read_text() == "still here"
+    assert not (addon.agent_claude.SKILLS_DIR / "never-there").exists()

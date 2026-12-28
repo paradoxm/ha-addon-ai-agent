@@ -156,3 +156,16 @@ def test_a_traversing_name_in_the_path_is_refused(client, path):
     answer = client.get(path)
 
     assert answer.status in (400, 404)
+
+
+def test_a_token_that_is_not_ascii_is_refused_like_any_other(client):
+    assert client.get("/health", headers={"Authorization": "Bearer \xe9"}).status == 401
+
+
+def test_a_stranger_does_not_end_the_processes_started_ahead(addon, client, monkeypatch):
+    ended = []
+    monkeypatch.setattr(addon.ready, "clear", ended.append)
+
+    client.request("PUT", "/settings", body=b"{}", token="wrong")
+
+    assert ended == []

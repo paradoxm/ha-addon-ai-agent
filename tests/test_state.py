@@ -262,3 +262,17 @@ def test_a_stray_file_in_the_folder_is_not_offered_as_a_key(addon, client):
     (addon.STATE_DIR / "notes.txt").write_text("hello")
 
     assert client.get("/state").json["keys"] == []
+
+
+def test_a_note_is_not_deleted_in_the_middle_of_a_patch(addon, client):
+    import threading
+
+    client.send_json("PUT", "/state/bot", {"a": 1})
+    with addon.STATE_LOCK:
+        deleting = threading.Thread(target=client.request, args=("DELETE", "/state/bot"))
+        deleting.start()
+        deleting.join(timeout=0.5)
+        assert addon.state_path("bot").is_file()
+    deleting.join(timeout=30)
+
+    assert not addon.state_path("bot").exists()

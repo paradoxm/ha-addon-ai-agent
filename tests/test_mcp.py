@@ -1,6 +1,8 @@
 """Switching MCP servers on and off, which is moving them in and out of the CLI."""
 
 import json
+import threading
+import time
 
 import pytest
 
@@ -249,3 +251,45 @@ def test_a_very_long_command_is_cut_to_something_a_row_can_hold(addon):
     definition = {"command": "npx", "args": ["x" * 500]}
 
     assert len(addon.agent_claude.mcp_summary(definition)) == 200
+
+
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [
+        (["server", "--api-key", "s3cret"], "npx server"),
+        (["--token", "s3cret", "server"], "npx"),
+        (["-y", "server", "s3cret"], "npx -y server"),
+        (["-c", "KEY=s3cret server"], "npx -c"),
+    ],
+)
+def test_a_key_among_the_arguments_is_not_shown(addon, args, shown):
+    assert addon.agent_claude.mcp_summary({"command": "npx", "args": args}) == shown
+
+
+def test_two_servers_switched_at_once_both_keep_their_settings(addon, client, monkeypatch):
+    configure(addon, "user", "going-off", STDIO)
+    config, off = addon.agent_claude.CLI_CONFIG_PATH, addon.agent_claude.MCP_OFF_PATH
+    off.write_text(json.dumps({"coming-on": {"scope": "user", "definition": STDIO}}))
+
+    def slow_cli(argv, timeout=300, cwd=None):
+        time.sleep(0.6 if argv[1] == "add-json" else 0)
+        servers = json.loads(config.read_text())["mcpServers"]
+        if argv[1] == "add-json":
+            servers[argv[2]] = json.loads(argv[3])
+        else:
+            del servers[argv[2]]
+        config.write_text(json.dumps({"mcpServers": servers}))
+        return True, ""
+
+    monkeypatch.setattr(addon.agent_claude, "run_cli", slow_cli)
+    first = threading.Thread(
+        target=client.send_json,
+        args=("POST", "/mcp/coming-on?agent=claude", {"enabled": True}),
+    )
+    first.start()
+    time.sleep(0.2)
+    client.send_json("POST", "/mcp/going-off?agent=claude", {"enabled": False})
+    first.join(timeout=30)
+
+    assert list(json.loads(config.read_text())["mcpServers"]) == ["coming-on"]
+    assert json.loads(off.read_text())["going-off"]["definition"] == STDIO

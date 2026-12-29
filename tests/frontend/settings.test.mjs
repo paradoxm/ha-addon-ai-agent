@@ -199,11 +199,11 @@ test("an install in progress is reported in the tab and in the masthead", async 
         "tab-updates",
     );
 
-    assert.match(page.text("#u-progress"), /Installing latest from 2\.1\.228/);
+    assert.match(page.text("#u-progress"), /Installing 2\.1\.228 → latest/);
     assert.match(page.id("u-progress").className, /progress--busy/);
     assert.equal(page.id("u-install").disabled, true);
     assert.equal(page.id("update-banner").hidden, false);
-    assert.match(page.text("#update-text"), /Installing latest/);
+    assert.match(page.text("#update-text"), /Installing 2\.1\.228 → latest/);
 
     page.close();
 });

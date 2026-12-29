@@ -96,9 +96,10 @@ const DEFAULT_ROUTES = {
  * which is exactly how one afternoon went.
  *
  * @param {object} answers  path (without the `api/` prefix) -> payload or function
+ * @param {object} browser  the language it asks for
  * @returns the window, the request log, and helpers to advance the page
  */
-export async function bootConsole(answers = {}) {
+export async function bootConsole(answers = {}, { language = "en-US" } = {}) {
     const routes = { ...DEFAULT_ROUTES, ...answers };
     const requests = [];
 
@@ -132,7 +133,10 @@ export async function bootConsole(answers = {}) {
         };
     }
 
-    window.eval(readFileSync(join(WWW, "app.js"), "utf8"));
+    Object.defineProperty(window.navigator, "language", { value: language });
+    for (const script of ["words.js", "app.js"]) {
+        window.eval(readFileSync(join(WWW, script), "utf8"));
+    }
 
     // The page fetches health, skills and the conversation as it starts; letting
     // those promises resolve is what "the page has loaded" means here.

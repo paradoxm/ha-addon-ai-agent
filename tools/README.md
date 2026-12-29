@@ -98,6 +98,11 @@ The server and the console know no agent by name. One more is a module with the 
 `agents.Agent`, a line in `agents.AGENTS`, its user in the `Dockerfile`, its terminal in `run.sh`
 and `nginx.conf`, and its options. `tests/test_contract.py` then runs against it as it is.
 
+## Another language
+
+A list of phrases in `ai-agent/www/words.js` and a file in `ai-agent/translations`. The tests see
+that both are complete.
+
 ## Icons
 
 ```bash

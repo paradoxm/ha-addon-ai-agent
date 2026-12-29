@@ -18,6 +18,46 @@
         return node;
     }
 
+    // --------------------------------------------------------------- language //
+
+    // Home Assistant names its language on its own page, which this one is a frame of. Opened
+    // by itself, or framed by anybody else, the page goes by the browser's.
+    function houseLanguage() {
+        try {
+            if (window.parent !== window) return window.parent.document.documentElement.lang;
+        } catch {
+            // Another site's page is not ours to read.
+        }
+        return "";
+    }
+
+    const LANGUAGE = (houseLanguage() || navigator.language).split("-")[0];
+    // What to say instead of each English phrase; one that is not there stays in English.
+    const WORDS = window.agentWords?.[LANGUAGE] || {};
+    const CLOCK = LANGUAGE in (window.agentWords || {}) ? LANGUAGE : "en-GB";
+
+    function tr(phrase, values = {}) {
+        return (WORDS[phrase] || phrase).replace(/\{(\w+)\}/g, (whole, name) => values[name] ?? whole);
+    }
+
+    // The page itself is written in English, and is gone over once, before anything reads it.
+    function translatePage() {
+        if (CLOCK !== LANGUAGE) return;
+        document.documentElement.lang = LANGUAGE;
+        const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+            const node = texts.currentNode;
+            const phrase = node.data.trim().replace(/\s+/g, " ");
+            if (WORDS[phrase]) node.data = node.data.replace(/\S[^]*\S|\S/, () => WORDS[phrase]);
+        }
+        for (const name of ["title", "aria-label", "placeholder"]) {
+            for (const node of document.querySelectorAll(`[${name}]`)) {
+                node.setAttribute(name, tr(node.getAttribute(name).replace(/\s+/g, " ")));
+            }
+        }
+    }
+    translatePage();
+
     const els = {
         agent: $("agent"),
         version: $("r-version"),
@@ -167,7 +207,7 @@
             const text = await response.text();
             throw new Error(
                 response.ok
-                    ? `unexpected ${type || "empty"} response`
+                    ? tr("unexpected {type} response", { type: type || tr("empty") })
                     : `HTTP ${response.status}: ${text.slice(0, 200)}`,
             );
         }
@@ -176,7 +216,7 @@
         try {
             payload = await response.json();
         } catch (error) {
-            throw new Error(`malformed response: ${error.message}`, { cause: error });
+            throw new Error(tr("malformed response: {error}", { error: error.message }), { cause: error });
         }
         if (!response.ok) {
             throw new Error((payload && payload.error) || `HTTP ${response.status}`);
@@ -200,9 +240,9 @@
     }
 
     function formatBytes(bytes) {
-        if (bytes < 1024) return `${bytes} b`;
-        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} kb`;
-        return `${(bytes / 1024 / 1024).toFixed(1)} mb`;
+        if (bytes < 1024) return `${bytes} ${tr("b")}`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} ${tr("kb")}`;
+        return `${(bytes / 1024 / 1024).toFixed(1)} ${tr("mb")}`;
     }
 
     function formatDate(iso) {
@@ -225,7 +265,7 @@
     }
 
     function formatCount(n) {
-        return n.toLocaleString("en-US");
+        return n.toLocaleString(CLOCK === "en-GB" ? "en-US" : CLOCK);
     }
 
     // ------------------------------------------------------------------- agent //
@@ -266,7 +306,7 @@
             await loadChat();
         } catch (error) {
             els.agent.value = agent;
-            showError(`Could not switch the agent: ${error.message}`);
+            showError(tr("Could not switch the agent: {error}", { error: error.message }));
         }
     });
 
@@ -327,33 +367,38 @@
             .filter(([, outcome]) => outcome !== "ok")
             .map(([name]) => name);
         return failed.length
-            ? ` Plugins needing attention: ${failed.join(", ")}.`
-            : " Marketplaces and plugins refreshed.";
+            ? ` ${tr("Plugins needing attention: {names}.", { names: failed.join(", ") })}`
+            : ` ${tr("Marketplaces and plugins refreshed.")}`;
     }
 
     // One sentence about the last or current install, used by both the banner and the
     // updates tab so the two cannot tell different stories.
     function updateStory(state) {
         if (state.status === "running") {
-            const from = state.previous ? ` from ${state.previous}` : "";
-            return `Installing ${state.target}${from}. Started ${formatDate(state.started_at)} — ` +
-                "this keeps running if you close the page.";
+            return tr("Installing {target}. Started {when} — this keeps running if you close the page.", {
+                target: state.previous ? `${state.previous} → ${state.target}` : state.target,
+                when: formatDate(state.started_at),
+            });
         }
         if (state.status === "failed" || state.status === "interrupted") {
-            return `Last attempt ${state.status}: ${state.error || "no detail given"}`;
+            const error = state.error || tr("no detail given");
+            return state.status === "failed"
+                ? tr("Last attempt failed: {error}", { error })
+                : tr("Last attempt interrupted: {error}", { error });
         }
         if (state.status === "done" && state.changed) {
+            const facts = { ...state, when: formatDate(state.finished_at) };
             const what = state.previous
-                ? `Updated ${state.previous} → ${state.installed}`
-                : `Installed ${state.installed}`;
-            return `${what} at ` +
-                `${formatDate(state.finished_at)}.${pluginSummary(state.plugins)}`;
+                ? tr("Updated {previous} → {installed} at {when}.", facts)
+                : tr("Installed {installed} at {when}.", facts);
+            return what + pluginSummary(state.plugins);
         }
         if (state.status === "done") {
-            return `Checked at ${formatDate(state.finished_at)} — ${state.installed} was ` +
-                "already the newest on this channel.";
+            return tr("Checked at {when} — {installed} was already the newest on this channel.", {
+                when: formatDate(state.finished_at), installed: state.installed,
+            });
         }
-        return "Nothing has been installed from here yet.";
+        return tr("Nothing has been installed from here yet.");
     }
 
     function renderUpdateBanner(health, state) {
@@ -380,8 +425,7 @@
             // The one prompt left in the masthead now that the button lives in
             // Settings: without it a waiting update would be invisible until someone
             // went looking for it.
-            message = `${health.agent_name} ${health.available_version} is available. ` +
-                "Settings → Updates installs it.";
+            message = tr("{agent_name} {available_version} is available. Settings → Updates installs it.", health);
             key = `available:${health.available_version}`;
         }
 
@@ -399,11 +443,11 @@
 
     function renderUpdatePane(health, state) {
         const running = state.status === "running";
-        els.uInstalled.textContent = health.version || "not installed";
-        els.uAvailable.textContent = health.available_version || "not checked";
+        els.uInstalled.textContent = health.version || tr("not installed");
+        els.uAvailable.textContent = health.available_version || tr("not checked");
         els.uAvailable.classList.toggle("is-ok", Boolean(health.update_available));
         els.uChannel.textContent = health.update_channel;
-        els.uAuto.textContent = health.auto_update ? "on" : "off";
+        els.uAuto.textContent = health.auto_update ? tr("on") : tr("off");
 
         els.uProgress.textContent = updateStory(state);
         els.uProgress.classList.toggle("progress--busy", running);
@@ -417,11 +461,11 @@
 
         els.uInstall.disabled = Boolean(running || updateRequested);
         els.uInstall.textContent = running || updateRequested
-            ? "Installing…"
+            ? tr("Installing…")
             : health.update_available
-                ? `Update → ${health.available_version}`
-                : health.version ? `Reinstall ${health.update_channel}` : "Install";
-        els.uInstall.title = "Downloads it into the add-on's own volume";
+                ? tr("Update → {available_version}", health)
+                : health.version ? tr("Reinstall {update_channel}", health) : tr("Install");
+        els.uInstall.title = tr("Downloads it into the add-on's own volume");
         els.uCheck.disabled = running;
     }
 
@@ -483,12 +527,13 @@
             const held = Boolean(worst) && usage.acting && !usage.enough;
             els.limitsBanner.hidden = !held;
             if (held) {
-                const window = worst.kind === "week" ? "weekly" : "five-hour";
-                els.limitsBanner.textContent =
-                    `Work is held: the ${window} allowance is ${worst.percent}% used and this`
-                    + ` add-on stops at ${worst.threshold}%.`
-                    + (worst.resets_at ? ` It resets ${untilWhen(worst.resets_at)}.` : "")
-                    + " A new turn is refused, and one already going is frozen where it stands.";
+                els.limitsBanner.textContent = [
+                    worst.kind === "week"
+                        ? tr("Work is held: the weekly allowance is {percent}% used and this add-on stops at {threshold}%.", worst)
+                        : tr("Work is held: the five-hour allowance is {percent}% used and this add-on stops at {threshold}%.", worst),
+                    worst.resets_at && tr("It resets {when}.", { when: untilWhen(worst.resets_at) }),
+                    tr("A new turn is refused, and one already going is frozen where it stands."),
+                ].filter(Boolean).join(" ");
             }
         } catch {
             // The reading is best-effort by design; a page that cannot get it says nothing
@@ -506,9 +551,9 @@
             renderAgents(health);
             refreshLimits();
             buildControls(health);
-            els.version.textContent = health.version || "not installed";
+            els.version.textContent = health.version || tr("not installed");
             els.version.title = els.version.textContent;
-            els.login.textContent = health.logged_in ? "signed in" : "not signed in";
+            els.login.textContent = health.logged_in ? tr("signed in") : tr("not signed in");
             els.login.className = health.logged_in ? "is-ok" : "is-bad";
             els.skills.textContent = health.skills;
             // The running job has already been taken off the queue, so qsize alone
@@ -521,12 +566,12 @@
                 loadChat();
             }
             els.updates.textContent = health.auto_update
-                ? `auto · ${health.update_channel}`
-                : "manual";
+                ? tr("auto · {update_channel}", health)
+                : tr("manual");
             const checked = (health.update || {}).finished_at;
             els.updates.title = checked
-                ? `Last checked ${formatDate(checked)}`
-                : "Not checked yet this run";
+                ? tr("Last checked {when}", { when: formatDate(checked) })
+                : tr("Not checked yet this run");
             els.loginBanner.hidden = health.logged_in;
 
             scheduleHealth(renderUpdate(health));
@@ -539,7 +584,7 @@
             }
         } catch (error) {
             apiDown = true;
-            showError(`Cannot reach the add-on API: ${error.message}`);
+            showError(tr("Cannot reach the add-on API: {error}", { error: error.message }));
         }
     }
 
@@ -579,7 +624,7 @@
 
         const head = make("header", "turn__head");
 
-        head.append(make("span", "turn__who", role === "user" ? "you" : "agent"));
+        head.append(make("span", "turn__who", role === "user" ? tr("you") : tr("agent")));
 
         if (at) head.append(make("span", "turn__when", formatDate(at)));
 
@@ -603,10 +648,12 @@
 
         const { used, window: limit, left_percent: left } = context;
         els.context.textContent =
-            `context ${left}% free — ${formatCount(used)} of ${formatCount(limit)} tokens used`;
+            tr("context {left}% free — {used} of {limit} tokens used", {
+                left, used: formatCount(used), limit: formatCount(limit),
+            });
         // The short form a narrow screen shows instead, and only once the window is
         // more than half used — the same point at which compact turns up beside it.
-        els.context.dataset.short = `${left}% free`;
+        els.context.dataset.short = tr("{left}% free", { left });
         els.context.classList.toggle("context--tight", left < 15);
         els.context.classList.toggle("context--roomy", left >= 50);
         // Offered once the conversation is using more than half the window; below
@@ -650,7 +697,7 @@
         // permanent mark on the page.
         els.notices.hidden = unread.length === 0;
         els.noticesCount.textContent =
-            `${unread.length} new notice${unread.length === 1 ? "" : "s"}`;
+            unread.length === 1 ? tr("1 new notice") : tr("{count} new notices", { count: unread.length });
         if (!els.noticesOverlay.hidden) renderNoticesList();
     }
 
@@ -660,7 +707,7 @@
             : "notice-row");
 
         const head = make("p", "notice-row__head");
-        head.textContent = [notice.kind.replace(/_/g, " "), notice.at && formatDate(notice.at)]
+        head.textContent = [tr(notice.kind.replace(/_/g, " ")), notice.at && formatDate(notice.at)]
             .filter(Boolean)
             .join(" · ");
 
@@ -740,8 +787,8 @@
                 if (!alreadyThere) addTurn("user", failed.prompt, failed.created_at);
                 const lost = said.filter((m) => !read(m));
                 for (const { text, at } of lost) addTurn("user", text, at);
-                const reason = failed.error || "The run failed.";
-                const note = "The agent had not read what you said last; send it again.";
+                const reason = failed.error || tr("The run failed.");
+                const note = tr("The agent had not read what you said last; send it again.");
                 addTurn("agent", lost.length ? `${reason}\n${note}` : reason,
                         failed.finished_at, true);
             }
@@ -777,9 +824,11 @@
     function renderTitle(chat) {
         if (titleEditing) return;
         currentSession = chat.session || null;
-        els.chatTitle.textContent = chat.title || (chat.session ? "Untitled" : "New conversation");
+        els.chatTitle.textContent = chat.title || (chat.session ? tr("Untitled") : tr("New conversation"));
         els.chatTitle.disabled = !chat.session;
-        els.chatTitle.title = chat.session ? `${els.chatTitle.textContent} — click to rename` : "";
+        els.chatTitle.title = chat.session
+            ? tr("{title} — click to rename", { title: els.chatTitle.textContent })
+            : "";
     }
 
     function startTitleEdit() {
@@ -792,7 +841,7 @@
         input.type = "text";
         input.value = els.chatTitle.textContent.trim();
         input.maxLength = 120;
-        input.setAttribute("aria-label", "Conversation name");
+        input.setAttribute("aria-label", tr("Conversation name"));
 
         form.append(input);
         els.chatTitle.replaceWith(form);
@@ -814,7 +863,7 @@
                 await post("chat/rename", { session: currentSession, title });
                 els.chatTitle.textContent = title;
             } catch (error) {
-                showError(`Could not rename: ${error.message}`);
+                showError(tr("Could not rename: {error}", { error: error.message }));
             }
             finish();
         });
@@ -841,31 +890,31 @@
 
         const head = make("header", "turn__head");
 
-        const who = make("span", "turn__who", "agent");
+        const who = make("span", "turn__who", tr("agent"));
 
         const pill = document.createElement("span");
         // A frozen turn is not a working one, and saying "working" about something that
         // will not move for hours leaves the only exit — cancel — as the obvious action,
         // which discards exactly what the freeze was protecting.
         pill.className = job.paused ? "pill is-paused" : "pill is-running";
-        pill.textContent = job.paused ? "paused" : "working";
+        pill.textContent = job.paused ? tr("paused") : tr("working");
 
-        const cancel = make("button", "ghost ghost--danger", "cancel");
+        const cancel = make("button", "ghost ghost--danger", tr("cancel"));
         cancel.type = "button";
-        cancel.title = "Stops this turn — the same as pressing Esc in the terminal";
+        cancel.title = tr("Stops this turn — the same as pressing Esc in the terminal");
         cancel.addEventListener("click", () => cancelTurn(job.id, cancel));
 
         head.append(who, pill);
         if (job.paused) {
-            const letGo = make("button", "ghost", "let it go");
+            const letGo = make("button", "ghost", tr("let it go"));
             letGo.type = "button";
-            letGo.title = "Carries on from where it stopped, whatever the allowance says";
+            letGo.title = tr("Carries on from where it stopped, whatever the allowance says");
             letGo.addEventListener("click", async () => {
                 letGo.disabled = true;
                 try {
                     await api(`jobs/${encodeURIComponent(job.id)}/resume`, { method: "POST" });
                 } catch (error) {
-                    showError(`Could not let it go: ${error.message}`);
+                    showError(tr("Could not let it go: {error}", { error: error.message }));
                 }
                 letGo.disabled = false;
                 loadChat();
@@ -892,15 +941,15 @@
     async function cancelTurn(id, button) {
         if (button) {
             button.disabled = true;
-            button.textContent = "cancelling…";
+            button.textContent = tr("cancelling…");
         }
         try {
             await api(`jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
         } catch (error) {
-            showError(`Could not cancel: ${error.message}`);
+            showError(tr("Could not cancel: {error}", { error: error.message }));
             if (button) {
                 button.disabled = false;
-                button.textContent = "cancel";
+                button.textContent = tr("cancel");
             }
         }
         loadChat();
@@ -909,8 +958,10 @@
     function commandNotice(job, busy) {
         const note = make("p", "command-note");
         note.textContent = busy
-            ? "Compacting…"
-            : `${job.command} failed: ${job.error || "no detail given"}`;
+            ? tr("Compacting…")
+            : tr("{command} failed: {error}", {
+                command: job.command, error: job.error || tr("no detail given"),
+            });
         if (!busy) note.classList.add("command-note--error");
         return note;
     }
@@ -928,7 +979,8 @@
             return;
         }
         const heading = make("p", "rule-label",
-                             `${unheard.length + queued.length} waiting — not seen by the agent yet`);
+                             tr("{count} waiting — not seen by the agent yet",
+                                { count: unheard.length + queued.length }));
 
         // Said to the turn already, so there is no taking it back.
         const said = unheard.map(({ text }) => {
@@ -942,7 +994,7 @@
 
             const text = make("span", "queued__text", job.prompt);
 
-            const drop = make("button", "ghost ghost--danger", "remove");
+            const drop = make("button", "ghost ghost--danger", tr("remove"));
             drop.type = "button";
             drop.addEventListener("click", async () => {
                 drop.disabled = true;
@@ -953,7 +1005,7 @@
                     await api(path, { method: "DELETE" });
                     loadChat();
                 } catch (error) {
-                    showError(`Could not remove: ${error.message}`);
+                    showError(tr("Could not remove: {error}", { error: error.message }));
                     drop.disabled = false;
                 }
             });
@@ -976,7 +1028,7 @@
         } catch (error) {
             // A blip must not stop tracking a reply that is still coming.
             if (++chatFailures >= POLL_FAILURES_ALLOWED) {
-                showError(`Lost track of the conversation: ${error.message}`);
+                showError(tr("Lost track of the conversation: {error}", { error: error.message }));
                 scheduleChat(0);
             } else {
                 scheduleChat(1200);
@@ -1010,7 +1062,7 @@
             loadChat();
             loadHealth();
         } catch (error) {
-            showError(`Could not send: ${error.message}`);
+            showError(tr("Could not send: {error}", { error: error.message }));
         } finally {
             els.send.disabled = false;
         }
@@ -1030,7 +1082,7 @@
             await api("chat/compact", { method: "POST" });
             loadChat();
         } catch (error) {
-            showError(`Could not compact: ${error.message}`);
+            showError(tr("Could not compact: {error}", { error: error.message }));
             els.compact.disabled = false;
         }
     });
@@ -1041,7 +1093,7 @@
             els.prompt.focus();
             loadChat();
         } catch (error) {
-            showError(`Could not start a new conversation: ${error.message}`);
+            showError(tr("Could not start a new conversation: {error}", { error: error.message }));
         }
     });
 
@@ -1064,7 +1116,7 @@
                 const title = make("span", "session__title", session.title);
 
                 const meta = make("span", "session__meta",
-                                  `${session.messages} messages · ${formatDate(session.updated_at)}`);
+                                  `${tr("{messages} messages", session)} · ${formatDate(session.updated_at)}`);
 
                 item.append(title, meta);
                 item.addEventListener("click", async () => {
@@ -1073,7 +1125,7 @@
                         closeHistory();
                         loadChat();
                     } catch (error) {
-                        showError(`Could not resume: ${error.message}`);
+                        showError(tr("Could not resume: {error}", { error: error.message }));
                     }
                 });
 
@@ -1081,19 +1133,19 @@
 
                 // Renaming sits outside the row's button: a control inside a button is
                 // not valid markup, and clicking it must not also resume.
-                const rename = iconButton("rename", "Rename this conversation",
+                const rename = iconButton("rename", tr("Rename this conversation"),
                                           "session__act");
                 rename.addEventListener("click", () => startRename(row, session));
 
                 // Deleting takes two presses, and the button says which press it is on:
                 // there is no undo, and the transcript is the whole conversation.
-                const drop = iconButton("delete", "Delete this conversation",
+                const drop = iconButton("delete", tr("Delete this conversation"),
                                         "session__act icon--danger");
                 let armed = null;
                 const disarm = () => {
                     armed = null;
                     drop.replaceChildren(iconSvg("delete"));
-                    drop.title = "Delete this conversation";
+                    drop.title = tr("Delete this conversation");
                     drop.setAttribute("aria-label", drop.title);
                     drop.classList.remove("is-armed");
                 };
@@ -1101,8 +1153,8 @@
                     // The second half of a double tap was not an answer to the question.
                     if (event.detail > 1) return;
                     if (!armed) {
-                        drop.textContent = "delete?";
-                        drop.title = "Press again to delete — there is no undo";
+                        drop.textContent = tr("delete?");
+                        drop.title = tr("Press again to delete — there is no undo");
                         drop.setAttribute("aria-label", drop.title);
                         drop.classList.add("is-armed");
                         // Disarmed on its own: a button left saying "sure?" is a trap for
@@ -1119,7 +1171,7 @@
                         await refreshSessions();
                         loadChat();
                     } catch (error) {
-                        showError(`Could not delete: ${error.message}`);
+                        showError(tr("Could not delete: {error}", { error: error.message }));
                         drop.disabled = false;
                         disarm();
                     }
@@ -1138,9 +1190,9 @@
         input.type = "text";
         input.value = session.title;
         input.maxLength = 120;
-        input.setAttribute("aria-label", "New title");
+        input.setAttribute("aria-label", tr("New title"));
 
-        const save = make("button", "ghost", "save");
+        const save = make("button", "ghost", tr("save"));
         save.type = "submit";
 
         form.append(input, save);
@@ -1153,14 +1205,14 @@
             const title = input.value.trim();
             if (!title || title === session.title) return renderHistory();
             save.disabled = true;
-            save.textContent = "saving…";
+            save.textContent = tr("saving…");
             try {
                 await post("chat/rename", { session: session.id, title });
                 session.title = title;
                 renderHistory();
                 refreshSessions();
             } catch (error) {
-                showError(`Could not rename: ${error.message}`);
+                showError(tr("Could not rename: {error}", { error: error.message }));
                 renderHistory();
             }
         });
@@ -1198,7 +1250,7 @@
             renderHistory();
         } catch (error) {
             closeHistory();
-            showError(`Could not list conversations: ${error.message}`);
+            showError(tr("Could not list conversations: {error}", { error: error.message }));
         }
     });
 
@@ -1331,7 +1383,7 @@
 
         const meta = make("span", "skill__meta");
         meta.textContent = [
-            `${skill.files} files`,
+            tr("{files} files", skill),
             formatBytes(skill.bytes),
             formatDate(skill.updated_at),
         ].join(" · ");
@@ -1339,43 +1391,43 @@
         head.append(name, meta);
 
         if (!skill.has_skill_md) {
-            head.append(make("span", "skill__warn", "no SKILL.md"));
+            head.append(make("span", "skill__warn", tr("no SKILL.md")));
         }
         item.append(head);
 
         const body = make("div", "skill__body");
 
         body.append(make("p", "skill__desc",
-                         skill.description || "No description in this skill's frontmatter."));
+                         skill.description || tr("No description in this skill's frontmatter.")));
 
         const actions = make("div", "skill__actions");
 
-        const download = make("a", "ghost", "download");
+        const download = make("a", "ghost", tr("download"));
         download.href = `api/${mine(`skills/${encodeURIComponent(skill.name)}/archive`)}`;
         actions.append(download);
 
-        const reuse = make("button", "ghost", "replace");
+        const reuse = make("button", "ghost", tr("replace"));
         reuse.addEventListener("click", () => {
             // An upload replaces whatever its SKILL.md names, so this is a shortcut to
             // the picker rather than a mode. Say which one it is meant for.
-            els.dropText.textContent = "Choose a .tar.gz — it replaces whatever its SKILL.md names";
+            els.dropText.textContent = tr("Choose a .tar.gz — it replaces whatever its SKILL.md names");
             els.file.click();
         });
         actions.append(reuse);
 
         // Two steps instead of confirm(): a modal dialog blocks the page. The first
         // click arms the button and it shows a tick; the second deletes.
-        const remove = make("button", "ghost ghost--danger", "delete");
+        const remove = make("button", "ghost ghost--danger", tr("delete"));
         let armed = false;
         const disarm = () => {
             armed = false;
-            remove.textContent = "delete";
+            remove.textContent = tr("delete");
             remove.classList.remove("ghost--armed");
         };
         remove.addEventListener("click", async () => {
             if (!armed) {
                 armed = true;
-                remove.replaceChildren(iconSvg("confirm"), "confirm");
+                remove.replaceChildren(iconSvg("confirm"), tr("confirm"));
                 remove.classList.add("ghost--armed");
                 setTimeout(() => {
                     if (armed) disarm();
@@ -1387,7 +1439,7 @@
                 await api(`skills/${encodeURIComponent(skill.name)}`, { method: "DELETE" });
                 await Promise.all([loadSkills(), loadHealth()]);
             } catch (error) {
-                showError(`Could not delete ${skill.name}: ${error.message}`);
+                showError(tr("Could not delete {name}: {error}", { name: skill.name, error: error.message }));
                 remove.disabled = false;
             }
         });
@@ -1404,7 +1456,7 @@
             els.list.replaceChildren(...skills.map(skillRow));
             els.listEmpty.hidden = skills.length > 0;
         } catch (error) {
-            showError(`Could not list skills: ${error.message}`);
+            showError(tr("Could not list skills: {error}", { error: error.message }));
         }
     }
 
@@ -1423,11 +1475,11 @@
         // area went through whatever it was, to be refused by the server after the
         // whole upload had been sent.
         if (!/\.(tar\.gz|tgz|gz)$/i.test(file.name)) {
-            showError(`${file.name} is not a .tar.gz. A skill is uploaded as a gzipped tar.`);
+            showError(tr("{name} is not a .tar.gz. A skill is uploaded as a gzipped tar.", { name: file.name }));
             return;
         }
         if (file.size > MAX_UPLOAD) {
-            showError(`${file.name} is ${formatBytes(file.size)}; the limit is 256 mb.`);
+            showError(tr("{name} is {size}; the limit is 256 mb.", { name: file.name, size: formatBytes(file.size) }));
             return;
         }
         showError("");
@@ -1463,7 +1515,7 @@
 
     els.upload.addEventListener("click", async () => {
         els.upload.disabled = true;
-        els.upload.textContent = "Installing…";
+        els.upload.textContent = tr("Installing…");
         try {
             // No name: the server reads it from the archive's SKILL.md.
             await api("skills", {
@@ -1474,9 +1526,9 @@
             clearPick();
             await Promise.all([loadSkills(), loadHealth()]);
         } catch (error) {
-            showError(`Upload failed: ${error.message}`);
+            showError(tr("Upload failed: {error}", { error: error.message }));
         } finally {
-            els.upload.textContent = "Install skill";
+            els.upload.textContent = tr("Install skill");
             syncUploadButton();
         }
     });
@@ -1497,7 +1549,7 @@
         const editor = {
             open: () => {
                 if (text.value === known) return editor.load();
-                setStatus(status, "Your changes are not saved yet.");
+                setStatus(status, tr("Your changes are not saved yet."));
             },
 
             forget: () => {
@@ -1510,7 +1562,7 @@
                     text.value = file.text ?? JSON.stringify(file.settings, null, 2);
                     known = text.value;
                     path.textContent = file.exists === false
-                        ? `${file.path} — not written yet`
+                        ? tr("{path} — not written yet", file)
                         : file.path;
                     editor.validate();
                 } catch (error) {
@@ -1524,16 +1576,16 @@
             // parses, rather than being accepted and failing at the server.
             validate: () => {
                 if (!format) {
-                    setStatus(status, `${text.value.length} characters`);
+                    setStatus(status, tr("{count} characters", { count: text.value.length }));
                     saveButton.disabled = false;
                     return;
                 }
                 try {
                     const parsed = JSON.parse(text.value);
                     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-                        throw new Error("the top level must be a JSON object");
+                        throw new Error(tr("the top level must be a JSON object"));
                     }
-                    setStatus(status, "Valid JSON.", "ok");
+                    setStatus(status, tr("Valid JSON."), "ok");
                     saveButton.disabled = false;
                 } catch (error) {
                     setStatus(status, error.message, "bad");
@@ -1544,12 +1596,12 @@
             save: async () => {
                 const label = saveButton.textContent;
                 saveButton.disabled = true;
-                saveButton.textContent = "Saving…";
+                saveButton.textContent = tr("Saving…");
                 const sent = text.value;
                 try {
                     await api(mine(address), { method: "PUT", body: sent });
                     known = sent;
-                    setStatus(status, "Saved.", "ok");
+                    setStatus(status, tr("Saved."), "ok");
                 } catch (error) {
                     setStatus(status, error.message, "bad");
                 }
@@ -1585,11 +1637,11 @@
     // Two groups, because where a server applies is the thing worth knowing about it:
     // one is available in every conversation, the other only in this working folder.
     const MCP_GROUPS = [
-        { key: "user", heading: "Everywhere", note: "available in every conversation" },
+        { key: "user", heading: tr("Everywhere"), note: tr("available in every conversation") },
         {
             key: "folder",
-            heading: "This folder only",
-            note: "configured for the folder the conversation runs in",
+            heading: tr("This folder only"),
+            note: tr("configured for the folder the conversation runs in"),
         },
     ];
 
@@ -1601,7 +1653,9 @@
         const input = document.createElement("input");
         input.type = "checkbox";
         input.checked = server.enabled;
-        input.setAttribute("aria-label", `${server.name} is ${server.enabled ? "on" : "off"}`);
+        input.setAttribute("aria-label", server.enabled
+            ? tr("{name} is on", server)
+            : tr("{name} is off", server));
         input.addEventListener("change", () => toggleMcp(server.name, input));
 
         const track = make("span", "switch__track");
@@ -1616,7 +1670,7 @@
 
         const transport = make("span", "pill", server.transport);
 
-        const summary = make("span", "mcp__summary", server.summary || "no command recorded");
+        const summary = make("span", "mcp__summary", server.summary || tr("no command recorded"));
 
         text.append(name, transport, summary);
         row.append(control, text);
@@ -1645,7 +1699,7 @@
         try {
             renderMcp((await api(mine("mcp"))).servers || []);
         } catch (error) {
-            showError(`Could not read the MCP servers: ${error.message}`);
+            showError(tr("Could not read the MCP servers: {error}", { error: error.message }));
         }
     }
 
@@ -1655,7 +1709,9 @@
         try {
             await post(mine(`mcp/${encodeURIComponent(name)}`), { enabled: wanted });
         } catch (error) {
-            showError(`Could not switch ${name} ${wanted ? "on" : "off"}: ${error.message}`);
+            showError(wanted
+                ? tr("Could not switch {name} on: {error}", { name, error: error.message })
+                : tr("Could not switch {name} off: {error}", { name, error: error.message }));
         }
         input.disabled = false;
         loadMcp();
@@ -1666,13 +1722,13 @@
     els.uInstall.addEventListener("click", async () => {
         updateRequested = true;
         els.uInstall.disabled = true;
-        els.uInstall.textContent = "Installing…";
+        els.uInstall.textContent = tr("Installing…");
         try {
             // Returns as soon as the install has been started; progress is polled.
             await api(mine("update"), { method: "POST" });
         } catch (error) {
             updateRequested = false;
-            showError(`Could not start the update: ${error.message}`);
+            showError(tr("Could not start the update: {error}", { error: error.message }));
         }
         loadHealth();
     });
@@ -1681,14 +1737,14 @@
     // on the poll: nothing here should touch the network once a second.
     els.uCheck.addEventListener("click", async () => {
         els.uCheck.disabled = true;
-        els.uCheck.textContent = "checking…";
+        els.uCheck.textContent = tr("checking…");
         try {
             await loadVersionDetail({ refresh: true });
             await loadHealth();
         } catch (error) {
-            showError(`Could not check for updates: ${error.message}`);
+            showError(tr("Could not check for updates: {error}", { error: error.message }));
         }
-        els.uCheck.textContent = "check now";
+        els.uCheck.textContent = tr("check now");
         els.uCheck.disabled = false;
     });
 
@@ -1699,15 +1755,15 @@
         const when = new Date(value);
         if (Number.isNaN(when.getTime())) return "";
         const minutes = Math.round((when.getTime() - Date.now()) / 60000);
-        if (minutes <= 0) return "any moment now";
-        if (minutes < 60) return `in ${minutes} min`;
+        if (minutes <= 0) return tr("any moment now");
+        if (minutes < 60) return tr("in {minutes} min", { minutes });
         if (minutes < 60 * 24) {
             const hours = Math.floor(minutes / 60);
             const rest = minutes % 60;
-            return `in ${hours} hr${rest ? ` ${rest} min` : ""}`;
+            return rest ? tr("in {hours} hr {rest} min", { hours, rest }) : tr("in {hours} hr", { hours });
         }
         const days = Math.round(minutes / (60 * 24));
-        return `in ${days} day${days === 1 ? "" : "s"}`;
+        return days === 1 ? tr("in 1 day") : tr("in {days} days", { days });
     }
 
     // How full is worth noticing, whatever the add-on is set to stop at: two thirds gone
@@ -1721,7 +1777,7 @@
         if (!window) {
             figure.textContent = "—";
             bar.style.width = "0";
-            when.textContent = "not reported";
+            when.textContent = tr("not reported");
             mark.hidden = true;
             return;
         }
@@ -1730,25 +1786,25 @@
         // at — which is why nothing is running, whatever the figure happens to be.
         const stopped = threshold > 0 && percent >= threshold;
         const spent = percent >= RED_FROM || stopped;
-        figure.textContent = `${percent}% used`;
+        figure.textContent = tr("{percent}% used", { percent });
         bar.style.width = `${Math.min(100, percent)}%`;
         bar.classList.toggle("meter__fill--close", !spent && percent >= AMBER_FROM);
         bar.classList.toggle("meter__fill--spent", spent);
         // Where the guard stands, on the same line as what is used.
         mark.hidden = !(threshold > 0 && threshold < 100);
         mark.style.left = `${Math.min(100, Math.max(0, threshold))}%`;
-        mark.title = `Work stops at ${threshold}%`;
+        mark.title = tr("Work stops at {threshold}%", { threshold });
         const local = new Date(window.resets_at);
         // The day and the hour, on Home Assistant's clock: nobody plans around a second,
         // and nobody reads a reset time in another country's zone.
-        const stamp = Number.isNaN(local.getTime()) ? "" : local.toLocaleString("en-GB", {
+        const stamp = Number.isNaN(local.getTime()) ? "" : local.toLocaleString(CLOCK, {
             day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
             timeZone: houseZone,
         });
         const resets = stamp
-            ? `Resets ${untilWhen(window.resets_at)} · ${stamp}`
-            : "reset time not reported";
-        when.textContent = stopped ? `Work is held until this resets · ${resets}` : resets;
+            ? `${tr("Resets {when}", { when: untilWhen(window.resets_at) })} · ${stamp}`
+            : tr("reset time not reported");
+        when.textContent = stopped ? `${tr("Work is held until this resets")} · ${resets}` : resets;
         when.classList.toggle("hint--bad", stopped);
     }
 
@@ -1761,16 +1817,18 @@
                 // A refusal for asking too often is not a sign-in problem, and saying so
                 // sends somebody to the terminal for nothing.
                 const waiting = usage.retry_at
-                    ? ` The add-on will try again ${untilWhen(usage.retry_at)}.`
-                    : " Signing in again in the terminal usually fixes it.";
-                els.usageNote.textContent =
-                    `The plan's allowance could not be read: ${usage.reason || "no reason given"}.`
-                    + waiting + " Work is never held back on a reading that cannot be had.";
+                    ? tr("The add-on will try again {when}.", { when: untilWhen(usage.retry_at) })
+                    : tr("Signing in again in the terminal usually fixes it.");
+                els.usageNote.textContent = [
+                    tr("The plan's allowance could not be read: {reason}.",
+                       { reason: usage.reason || tr("no reason given") }),
+                    waiting,
+                    tr("Work is never held back on a reading that cannot be had."),
+                ].join(" ");
             } else {
                 els.usageNote.textContent = usage.enough
                     ? ""
-                    : "Over the figure this add-on stops at: a new turn is refused, and a running"
-                      + " one is frozen where it stands until the window resets.";
+                    : tr("Over the figure this add-on stops at: a new turn is refused, and a running one is frozen where it stands until the window resets.");
             }
             els.usageNote.classList.toggle("hint--bad", usage.available && !usage.enough);
             // An agent whose plan has no five-hour window shows no empty place for one.
@@ -1780,15 +1838,15 @@
             }
             const checked = new Date(usage.checked_at);
             els.usageChecked.textContent = Number.isNaN(checked.getTime())
-                ? "" : `Last read ${checked.toLocaleTimeString("en-GB", { timeZone: houseZone })}`;
-            const rules = [
-                usage.session && `${Number(stops.session) || 100}% of the five-hour window`,
-                usage.week && `${Number(stops.week) || 100}% of the week`,
-            ].filter(Boolean);
+                ? "" : tr("Last read {when}", { when: checked.toLocaleTimeString(CLOCK, { timeZone: houseZone }) });
+            const figures = { session: Number(stops.session) || 100, week: Number(stops.week) || 100 };
+            let rule = "";
+            if (usage.session && usage.week) {
+                rule = tr("Work stops at {session}% of the five-hour window or {week}% of the week — whichever comes first.", figures);
+            } else if (usage.week) rule = tr("Work stops at {week}% of the week.", figures);
+            else if (usage.session) rule = tr("Work stops at {session}% of the five-hour window.", figures);
             els.usageRule.textContent = usage.available
-                ? `Work stops at ${rules.join(" or ")}`
-                  + `${rules.length > 1 ? " — whichever comes first" : ""}.`
-                  + " Set in the add-on's configuration."
+                ? `${rule} ${tr("Set in the add-on's configuration.")}`
                 : "";
         } catch (error) {
             els.usageNote.textContent = String(error.message || error);
@@ -1809,9 +1867,9 @@
     async function loadVersionDetail({ refresh = false } = {}) {
         const version = await api(mine(`version${refresh ? "?refresh" : ""}`));
         els.uBinary.textContent = version.binary
-            ? `Running ${version.binary}`
-            : "Not installed yet.";
-        els.uAvailable.textContent = version.available || "not checked";
+            ? tr("Running {binary}", version)
+            : tr("Not installed yet.");
+        els.uAvailable.textContent = version.available || tr("not checked");
         els.uAvailable.classList.toggle("is-ok", Boolean(version.update_available));
     }
 

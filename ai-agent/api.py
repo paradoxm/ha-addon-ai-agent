@@ -86,6 +86,7 @@ PORT = 7682
 # How long one request may wait for a job to end.
 MAX_WAIT_SEC = 60
 MAX_MESSAGE_CHARS = 100_000
+NOT_INSTALLED = "{} is not installed yet; see its update in the console"
 READ_AT_START = ("settings", "files", "mcp", "skills")
 
 
@@ -515,6 +516,9 @@ class Turn:
         self.job_id = job_id
         self.proc: subprocess.Popen | None = None
         self.paused_at: float | None = None
+        # What it holds of LANES, and whether the console was sent on to a new conversation.
+        self.lanes: set[str] = set()
+        self.left = False
         # What is said to it while it runs. Its stdin stays open until it has answered the
         # last message it was sent, and `open` says whether another would still be read.
         self.lock = threading.Lock()
@@ -889,6 +893,9 @@ def new_job(payload: dict) -> dict:
         or not all(isinstance(tool, str) and TOOL_NAME.fullmatch(tool) for tool in tools)
     ):
         raise ApiError(400, "tools must be a list of tool names")
+    # Asked again before refusing: "missing" may be an answer from before the install.
+    if not (agent.installed_version() or agent.installed_version(force=True)):
+        raise ApiError(503, NOT_INSTALLED.format(agent.NAME), code="not_installed")
     # Only an effort that was asked for: the one in the options may not suit every model.
     agent.check_job({"tools": tools, "model": model, "effort": payload.get("effort")})
 
@@ -932,6 +939,7 @@ def new_job(payload: dict) -> dict:
         "exit_code": None,
         "result": None,
         "error": None,
+        "code": None,
         "cancelled": False,
     }
     write_job(job)
@@ -1180,6 +1188,10 @@ def run_job(job_id: str) -> None:
         nonlocal named
         if job.get("session_id") != session:
             job["session_id"] = session
+            # Before anybody can read the id and carry the conversation on beside this turn.
+            with SLOTS:
+                turn.lanes.add(session)
+                LANES.add(session)
             update_job(job_id, session_id=session)
             with CALLERS_LOCK:
                 known = read_json(CALLERS_PATH) or {}
@@ -1193,7 +1205,7 @@ def run_job(job_id: str) -> None:
     try:
         # Asked again before refusing: "missing" may be an answer from before the install.
         if not (agent.installed_version() or agent.installed_version(force=True)):
-            raise ApiError(503, f"{agent.NAME} is not installed yet; see its update in the console")
+            raise ApiError(503, NOT_INSTALLED.format(agent.NAME), code="not_installed")
         argv, stdin = agent.turn(job, workdir, resume)
         waiting = ready.take(name, argv, resume)
         job["started_ahead"] = waiting is not None
@@ -1237,6 +1249,9 @@ def run_job(job_id: str) -> None:
             job["error"] = (message or stderr_text or "the CLI failed without a message")[
                 -MAX_ERROR_CHARS:
             ]
+            # Only now: Claude Code may well work without a sign-in of its own, on an API key.
+            if not agent.signed_in(force=True):
+                job["code"] = "not_signed_in"
         else:
             job["status"] = "failed" if unheard else "done"
             if unheard:
@@ -1267,6 +1282,7 @@ def run_job(job_id: str) -> None:
                 if (
                     is_consoles(job)
                     and not failed
+                    and not turn.left
                     and current_session(name) == job.get("resumed_from")
                 ):
                     set_current_session(session, name)
@@ -1278,6 +1294,7 @@ def run_job(job_id: str) -> None:
     except Exception as exc:  # noqa: BLE001 - reported to the caller instead
         job["status"] = "failed"
         job["error"] = exc.message if isinstance(exc, ApiError) else f"{type(exc).__name__}: {exc}"
+        job["code"] = exc.details.get("code") if isinstance(exc, ApiError) else None
 
     turn.hang_up(whatever=True)
     with contextlib.suppress(OSError):
@@ -1319,7 +1336,8 @@ def take_next_job() -> tuple[str, set[str]] | None:
             continue
         PENDING.remove(job_id)
         LANES.update(lanes)
-        RUNNING[job_id] = Turn(agent_of(state), job_id)
+        RUNNING[job_id] = turn = Turn(agent_of(state), job_id)
+        turn.lanes = lanes
         return job_id, lanes
     return None
 
@@ -1548,10 +1566,11 @@ def limit_watch() -> None:
 
 def messages_of(job: dict, turn: Turn | None) -> list[dict]:
     """What was said to it after the prompt, and whether the agent has read it."""
-    messages = job.get("messages") or []
-    if turn is None:
-        return messages
-    return [{**message, "heard": message["id"] in turn.heard} for message in messages]
+    heard = turn.heard if turn else set()
+    return [
+        {**message, "heard": message["heard"] or message["id"] in heard}
+        for message in job.get("messages") or []
+    ]
 
 
 def add_message(job_id: str, text) -> dict:
@@ -1605,6 +1624,9 @@ def say_in_chat(payload: dict) -> dict | None:
     if len(waiting) != 1 or waiting[0]["status"] != "running":
         return None
     job = waiting[0]
+    turn = turn_of(job["id"])
+    if turn is None or turn.left:
+        return None
     mode = payload.get("permission_mode") or agent.DEFAULT_PERMISSION_MODE
     asked = (
         payload.get("model") or agent.DEFAULT_MODEL,
@@ -1638,6 +1660,9 @@ def cancel_job(job_id: str) -> dict:
                 PENDING.remove(job_id)
             with JOB_LOCK:
                 job = read_job(job_id)
+                # It may have ended since it was looked at above.
+                if job["status"] in TERMINAL_STATUSES:
+                    raise ApiError(409, f"job is already {job['status']}")
                 job["status"] = "failed"
                 job["error"] = "stopped before it started"
                 job["cancelled"] = True
@@ -2149,7 +2174,11 @@ def delete_skill(name: str, agents: list[str]) -> None:
     found = False
     for agent in agents:
         with AGENTS[agent].ACCOUNT.acting(), contextlib.suppress(FileNotFoundError):
-            shutil.rmtree(AGENTS[agent].SKILLS_DIR / safe_name(name))
+            folder = AGENTS[agent].SKILLS_DIR / safe_name(name)
+            if folder.is_symlink():
+                folder.unlink()
+            else:
+                shutil.rmtree(folder)
             found = True
     if not found:
         raise ApiError(404, f"no such skill: {name}")
@@ -2411,7 +2440,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if parts == ["chat", "new"] and method == "POST":
             # /clear has no headless equivalent; a fresh conversation is simply one
-            # started without --resume.
+            # started without --resume. A first turn has no conversation yet to tell it from
+            # the new one by, so it is told that it was left.
+            with SLOTS:
+                for turn in RUNNING.values():
+                    turn.left = turn.left or turn.agent == console_agent()
             set_current_session(None)
             return self._send(200, {"session": None})
 

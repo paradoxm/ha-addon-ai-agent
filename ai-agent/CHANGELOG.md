@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.1
+
+In the console:
+
+- Fixed: when the server refused to save *Permissions*, the page said "Valid JSON" as if it had.
+- Fixed: *Permissions* kept showing the file as first read, and saving put that old copy back.
+- Fixed: *New chat* did nothing while the first answer of a new conversation was being written.
+- Fixed: a message the agent had not read yet disappeared when the turn was stopped.
+- Fixed: pressing Enter twice sent the message twice, and text typed while sending was lost.
+- Fixed: a skill that is a link could not be deleted.
+
+For programs that use the API:
+
+- Fixed: a new conversation could be carried on beside its own first turn; now it waits.
+- Fixed: a job that ended in the moment it was being stopped could turn from `done` to `failed`.
+- A job for Claude Code is refused with `not_installed` until it is installed, as for Antigravity,
+  and a failed job says `not_installed` or `not_signed_in` in its own `code`.
+
 ## 1.7.0
 
 - **The API token makes itself.** At a start without one the add-on makes a token and saves it

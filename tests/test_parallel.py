@@ -145,3 +145,20 @@ def test_a_queued_message_stays_with_the_conversation_it_was_written_in(
     wait_for_status(client, queued, "running")
 
     assert client.get(f"/jobs/{queued}").json["resumed_from"] == conversation
+
+
+def test_a_new_conversation_is_carried_on_only_after_its_first_turn(
+    addon, client, two_slots, stub_behaviour
+):
+    stub_behaviour("STUB_SLEEP", "300")
+    first = start(client, two_slots, "opens it", chat=True, source="bot")
+    session = wait_until(lambda: client.get(f"/jobs/{first}").json["session_id"])
+    second = start(client, two_slots, "carries on", chat=True, source="bot", resume=session)
+    other = start(client, two_slots, "elsewhere", chat=True, source="bot")
+
+    wait_for_status(client, other, "running")
+    assert client.get(f"/jobs/{second}").json["status"] == "queued"
+
+    addon.cancel_job(first)
+    addon.cancel_job(other)
+    wait_for_status(client, second, "running")

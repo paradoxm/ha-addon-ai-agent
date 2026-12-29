@@ -707,3 +707,36 @@ def test_a_job_that_was_made_and_never_started_can_be_thrown_away(client):
 
     assert gone.status == 200
     assert client.get(f"/jobs/{job['id']}").status == 404
+
+
+@pytest.mark.parametrize("name", ["claude", "antigravity"])
+def test_a_job_for_an_agent_that_is_not_installed_is_refused(addon, client, monkeypatch, name):
+    module = getattr(addon, f"agent_{name}")
+    monkeypatch.setattr(module, "installed_version", lambda force=False: None)
+
+    answer = client.send_json("POST", "/jobs", {"prompt": "x", "agent": name})
+
+    assert (answer.status, answer.json["code"]) == (503, "not_installed")
+
+
+def test_a_turn_that_failed_without_a_sign_in_says_so_in_its_code(client, stub_behaviour):
+    stub_behaviour("STUB_FAIL", "1")
+    job = create_job(client, start=True)
+
+    wait_for_status(client, job["id"], "failed")
+
+    assert client.get(f"/jobs/{job['id']}").json["code"] == "not_signed_in"
+
+
+def test_a_job_that_ended_while_it_was_being_stopped_keeps_its_outcome(addon, client, monkeypatch):
+    job = create_job(client, start=True)
+    wait_for_status(client, job["id"], "done")
+    wait_until(lambda: job["id"] not in addon.RUNNING)
+    read = addon.read_job
+    looks = iter([{**read(job["id"]), "status": "running"}])
+    monkeypatch.setattr(addon, "read_job", lambda job_id: next(looks, None) or read(job_id))
+
+    with pytest.raises(addon.ApiError, match="already done"):
+        addon.cancel_job(job["id"])
+
+    assert read(job["id"])["status"] == "done"

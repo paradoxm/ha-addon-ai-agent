@@ -58,7 +58,7 @@ The interface has tests of its own.
 
 ```bash
 python3 -m ruff check          # configured in ruff.toml
-python3 -m mypy ai-agent/api.py tools/*.py --ignore-missing-imports
+python3 -m mypy ai-agent/api.py ai-agent/make_token.py tools/*.py --ignore-missing-imports
 npm run lint                   # configured in eslint.config.mjs
 ```
 
@@ -88,6 +88,9 @@ docker build -t ai-agent ai-agent && tools/check-isolation.sh ai-agent
 
 Starts the image with the stand-in CLIs and, as each agent's own user, tries to reach the other's
 files, processes and terminal, the options, the tokens and the API.
+
+`tools/first_start_probe.py` starts the image without an API token and sees that it makes one;
+`tools/check.sh` runs it.
 
 ## Another agent
 

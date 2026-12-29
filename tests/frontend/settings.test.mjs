@@ -117,17 +117,17 @@ test("the permissions tab shows the file and refuses to save broken JSON", async
     );
 
     assert.match(page.text("#settings-path"), /settings\.json/);
-    assert.match(page.id("settings-json").value, /Bash\(git \*\)/);
+    assert.match(page.id("settings-text").value, /Bash\(git \*\)/);
 
-    page.id("settings-json").value = "{ not json";
-    page.id("settings-json").dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.id("settings-text").value = "{ not json";
+    page.id("settings-text").dispatchEvent(new page.window.Event("input", { bubbles: true }));
     await page.settle();
 
     assert.equal(page.id("settings-save").disabled, true);
     assert.match(page.text("#settings-status"), /JSON/);
 
-    page.id("settings-json").value = "";
-    page.id("settings-json").dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.id("settings-text").value = "";
+    page.id("settings-text").dispatchEvent(new page.window.Event("input", { bubbles: true }));
     assert.equal(page.id("settings-save").disabled, true, "the server refuses an empty file");
 
     page.close();
@@ -371,5 +371,47 @@ test("a first install does not name a version there never was", async () => {
     });
 
     assert.match(page.text("#update-text"), /^Installed 2\.1\.358 at /);
+    page.close();
+});
+
+
+test("a refused save says so, and a good one says it was saved", async () => {
+    const refusal = "'permissions.allow' must be a list of strings";
+    let refuse = true;
+    const page = await openSettings({
+        settings: (requests) => {
+            const put = requests.at(-1).method === "PUT";
+            return put && refuse ? new Error(refusal) : { settings: { a: 1 }, path: "/x" };
+        },
+    }, "tab-permissions");
+
+    await page.click(page.id("settings-save"));
+    assert.equal(page.text("#settings-status"), refusal);
+
+    refuse = false;
+    await page.click(page.id("settings-save"));
+    assert.equal(page.text("#settings-status"), "Saved.");
+    page.close();
+});
+
+test("the permissions are read again each time, unless they are being edited", async () => {
+    let version = 0;
+    const page = await openSettings({
+        settings: () => ({ settings: { version: ++version }, path: "/x" }),
+    }, "tab-permissions");
+    const text = page.id("settings-text");
+
+    await page.click(page.id("tab-usage"));
+    await page.click(page.id("tab-permissions"));
+    assert.equal(JSON.parse(text.value).version, 2);
+
+    text.value = '{"mine": 1}';
+    await page.click(page.id("tab-usage"));
+    await page.click(page.id("tab-permissions"));
+    assert.equal(text.value, '{"mine": 1}');
+
+    text.value = "[]";
+    text.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    assert.equal(page.id("settings-save").disabled, true, "a list is not settings");
     page.close();
 });

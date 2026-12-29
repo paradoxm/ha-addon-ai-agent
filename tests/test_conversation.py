@@ -756,3 +756,22 @@ def test_a_conversation_its_agent_has_deleted_gives_way_to_a_new_one(addon, clie
 
     assert done["status"] == "done", done["error"]
     assert current == done["session_id"] != gone
+
+
+def test_new_chat_is_minded_while_the_very_first_turn_runs(fresh_conversation, stub_behaviour):
+    """Neither conversation has an id to tell them apart by at that point."""
+    client = fresh_conversation
+    stub_behaviour("STUB_SLEEP", "2")
+    first = send_message(client, "about the boiler")
+    wait_for_status(client, first["id"], "running")
+
+    client.send_json("POST", "/chat/new")
+    second = send_message(client, "something else")
+
+    assert second["id"] != first["id"]
+    wait_for_status(client, first["id"], "done")
+    wait_for_status(client, second["id"], "done")
+    done = [client.get(f"/jobs/{each['id']}").json for each in (first, second)]
+    assert "something else" not in done[0]["result"]
+    assert done[0]["session_id"] != done[1]["session_id"]
+    assert client.get("/chat").json["session"] == done[1]["session_id"]

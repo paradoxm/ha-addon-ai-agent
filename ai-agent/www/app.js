@@ -83,12 +83,6 @@
         uBinary: $("u-binary"),
         uCheck: $("u-check"),
         uInstall: $("u-install"),
-        settingsPath: $("settings-path"),
-        settingsJson: $("settings-json"),
-        settingsStatus: $("settings-status"),
-        settingsFormat: $("settings-format"),
-        settingsReload: $("settings-reload"),
-        settingsSave: $("settings-save"),
         overlay: $("history-overlay"),
         historyClose: $("history-close"),
         historySearch: $("history-search"),
@@ -244,7 +238,6 @@
         document.documentElement.dataset.agent = name;
         controlsBuilt = false;
         updateRequested = false;
-        els.settingsJson.value = "";
         for (const editor of Object.values(EDITORS)) editor.forget();
         loadSkills();
         els.limitsBanner.hidden = true;
@@ -717,7 +710,11 @@
         // The CLI writes the user message into its transcript as soon as the turn
         // starts, so rendering the running job's prompt as well showed it twice.
         // Not one of the messages said to the turn after its prompt.
-        const later = ((running || failed || {}).messages || []).filter((m) => m.heard);
+        const said = (running || failed || {}).messages || [];
+        // After a restart of the add-on only the transcript knows what the agent has read.
+        const read = (m) => m.heard || turns.some((t) => t.role === "user"
+            && t.text.trim() === m.text && new Date(t.at) >= new Date(m.at));
+        const later = said.filter(read);
         const users = turns.filter((t) => t.role === "user").reverse();
         const own = users.findIndex(
             (t, index) => index >= later.length || !later.some((m) => t.text.includes(m.text)),
@@ -741,7 +738,12 @@
             } else {
                 const alreadyThere = lastUser && lastUser.text.trim() === (failed.prompt || "").trim();
                 if (!alreadyThere) addTurn("user", failed.prompt, failed.created_at);
-                addTurn("agent", failed.error || "The run failed.", failed.finished_at, true);
+                const lost = said.filter((m) => !read(m));
+                for (const { text, at } of lost) addTurn("user", text, at);
+                const reason = failed.error || "The run failed.";
+                const note = "The agent had not read what you said last; send it again.";
+                addTurn("agent", lost.length ? `${reason}\n${note}` : reason,
+                        failed.finished_at, true);
             }
         }
 
@@ -767,10 +769,6 @@
         // Only now: the rows above take their height from the transcript.
         if (following) scrollToTail();
         els.toLatest.hidden = following || (turns.length === 0 && !running);
-
-        // Sending stays available: another message simply joins the queue, the way the
-        // terminal accepts one while the agent is still working.
-        els.send.textContent = running ? "Queue" : "Send";
         return pending.length > 0;
     }
 
@@ -994,7 +992,8 @@
     els.composer.addEventListener("submit", async (event) => {
         event.preventDefault();
         const prompt = els.prompt.value.trim();
-        if (!prompt) return;
+        // Enter submits whether or not the button is disabled.
+        if (!prompt || els.send.disabled) return;
 
         els.send.disabled = true;
         try {
@@ -1005,7 +1004,8 @@
                 effort: els.effort.value || undefined,
                 permission_mode: els.mode.value || undefined,
             });
-            els.prompt.value = "";
+            // Anything else in there by now is the next message.
+            if (els.prompt.value.trim() === prompt) els.prompt.value = "";
             scrollToTail();
             loadChat();
             loadHealth();
@@ -1131,8 +1131,6 @@
         );
     }
 
-    // Claude Code does the renaming itself, as a turn, so the title lands in its own
-    // transcript; for an agent with no such command the add-on keeps the title.
     function startRename(row, session) {
         const form = make("form", "session__renameform");
 
@@ -1282,10 +1280,6 @@
             tab.classList.toggle("is-active", active);
             tab.setAttribute("aria-selected", String(active));
         }
-        if (which === "permissions") {
-            els.settingsJson.focus();
-            if (!els.settingsJson.value) loadSettings();
-        }
         if (which === "mcp") loadMcp();
         if (which in EDITORS) EDITORS[which].open();
         if (which === "usage") loadUsage();
@@ -1301,66 +1295,6 @@
         status.textContent = message;
         status.className = tone ? `hint hint--${tone}` : "hint";
     }
-
-    // Validated as you type: Save stays out of reach while the JSON is broken, which
-    // is better than accepting it and failing at the server.
-    function validateSettings() {
-        const text = els.settingsJson.value.trim();
-        try {
-            const parsed = JSON.parse(text);
-            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-                throw new Error("the top level must be an object");
-            }
-            setStatus(els.settingsStatus, "Valid JSON.", "ok");
-            els.settingsSave.disabled = false;
-        } catch (error) {
-            setStatus(els.settingsStatus, error.message, "bad");
-            els.settingsSave.disabled = true;
-        }
-    }
-
-    async function loadSettings() {
-        setStatus(els.settingsStatus, "Loading…");
-        try {
-            const data = await api(mine("settings"));
-            els.settingsJson.value = JSON.stringify(data.settings, null, 2);
-            els.settingsPath.textContent = `${data.path} — the agent's own user settings.`;
-            validateSettings();
-        } catch (error) {
-            setStatus(els.settingsStatus, `Could not load: ${error.message}`, "bad");
-        }
-    }
-
-    els.settingsFormat.addEventListener("click", () => {
-        try {
-            els.settingsJson.value = JSON.stringify(JSON.parse(els.settingsJson.value), null, 2);
-            validateSettings();
-        } catch (error) {
-            setStatus(els.settingsStatus, `Cannot format: ${error.message}`, "bad");
-        }
-    });
-
-    els.settingsReload.addEventListener("click", loadSettings);
-    els.settingsJson.addEventListener("input", validateSettings);
-
-    els.settingsSave.addEventListener("click", async () => {
-        els.settingsSave.disabled = true;
-        els.settingsSave.textContent = "Saving…";
-        try {
-            const data = await api(mine("settings"), {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: els.settingsJson.value,
-            });
-            els.settingsJson.value = JSON.stringify(data.settings, null, 2);
-            setStatus(els.settingsStatus, "Saved. It applies to the next message.", "ok");
-        } catch (error) {
-            setStatus(els.settingsStatus, `Not saved: ${error.message}`, "bad");
-        } finally {
-            els.settingsSave.textContent = "Save";
-            validateSettings();
-        }
-    });
 
     function closeSettings() {
         closeSheet(els.settings, els.settingsOpen);
@@ -1549,10 +1483,9 @@
 
     // ------------------------------------------------------------ file editors //
 
-    // Two files, one behaviour: read it, say what state it is in, save it back. The
-    // permissions tab predates this and keeps its own validation, which is about the
-    // shape of what is inside rather than about the file.
-    function fileEditor(key) {
+    // Three files, one behaviour: read it, say what state it is in, save it back. The settings
+    // have an address of their own, where the server looks at the rules inside as well.
+    function fileEditor(key, address = `files/${key}`) {
         const text = $(`${key}-text`);
         const status = $(`${key}-status`);
         const path = $(`${key}-path`);
@@ -1573,12 +1506,12 @@
 
             load: async () => {
                 try {
-                    const file = await api(mine(`files/${key}`));
-                    text.value = file.text;
+                    const file = await api(mine(address));
+                    text.value = file.text ?? JSON.stringify(file.settings, null, 2);
                     known = text.value;
-                    path.textContent = file.exists
-                        ? file.path
-                        : `${file.path} — not written yet`;
+                    path.textContent = file.exists === false
+                        ? `${file.path} — not written yet`
+                        : file.path;
                     editor.validate();
                 } catch (error) {
                     setStatus(status, error.message, "bad");
@@ -1596,7 +1529,10 @@
                     return;
                 }
                 try {
-                    JSON.parse(text.value);
+                    const parsed = JSON.parse(text.value);
+                    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+                        throw new Error("the top level must be a JSON object");
+                    }
                     setStatus(status, "Valid JSON.", "ok");
                     saveButton.disabled = false;
                 } catch (error) {
@@ -1611,7 +1547,7 @@
                 saveButton.textContent = "Saving…";
                 const sent = text.value;
                 try {
-                    await api(mine(`files/${key}`), { method: "PUT", body: sent });
+                    await api(mine(address), { method: "PUT", body: sent });
                     known = sent;
                     setStatus(status, "Saved.", "ok");
                 } catch (error) {
@@ -1638,7 +1574,11 @@
         return editor;
     }
 
-    const EDITORS = { memory: fileEditor("memory"), config: fileEditor("config") };
+    const EDITORS = {
+        permissions: fileEditor("settings", "settings"),
+        memory: fileEditor("memory"),
+        config: fileEditor("config"),
+    };
 
     // ---------------------------------------------------------------------- mcp //
 

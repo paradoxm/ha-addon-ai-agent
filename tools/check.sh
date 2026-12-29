@@ -37,5 +37,7 @@ git diff HEAD | docker run --rm -i zricethezav/gitleaks:latest stdin --redact --
 step "image"
 docker build -q -t "${image}" ai-agent
 tools/check-isolation.sh "${image}"
+docker run --rm --network none --add-host supervisor:127.0.0.1 -e SUPERVISOR_TOKEN=stand-in \
+    -v "${PWD}/tools/first_start_probe.py:/probe.py:ro" "${image}" python3 /probe.py
 
 printf '\nAll checks passed.\n'

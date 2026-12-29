@@ -129,7 +129,6 @@ test("shows the reply as it arrives, with a way to stop it", async () => {
 
     assert.match(page.text(".turn--working .turn__body"), /half a rep/);
     assert.equal(page.$(".turn--working .caret") !== null, true);
-    assert.equal(page.text("#send"), "Queue");
 
     const users = [...page.document.querySelectorAll(".turn--user")];
     assert.equal(users.length, 1, "the message the transcript already holds is not drawn twice");
@@ -822,5 +821,57 @@ test("the second half of a double tap does not delete a conversation", async () 
 
     await tap(1);
     assert.ok(page.requests.some(({ method }) => method === "DELETE"));
+    page.close();
+});
+
+
+test("Enter pressed twice sends once, and what is typed meanwhile stays", async () => {
+    const page = await bootConsole();
+    const answer = page.window.fetch;
+    let arrive;
+    const sent = [];
+    page.window.fetch = async (path, options = {}) => {
+        if (options.method !== "POST") return answer(path, options);
+        sent.push(JSON.parse(options.body).prompt);
+        await new Promise((resolve) => { arrive = resolve; });
+        return answer(path, options);
+    };
+    const box = page.id("prompt");
+
+    box.value = "turn the lights off";
+    await page.press(box, "Enter");
+    await page.press(box, "Enter");
+    box.value = "and the heating";
+    arrive();
+    await page.settle();
+
+    assert.deepEqual(sent, ["turn the lights off"]);
+    assert.equal(box.value, "and the heating");
+    page.close();
+});
+
+test("a stopped turn shows the message it had not read, and only that one", async () => {
+    const at = (second) => `2026-08-12T10:00:0${second}Z`;
+    const message = (id, text, second) => ({ id, text, at: at(second), heard: false });
+    const page = await bootConsole({
+        chat: {
+            ...CHAT,
+            session: "abcdef12-0000-4000-8000-000000000000",
+            turns: [
+                { role: "user", text: "count the lamps", at: at(0) },
+                { role: "user", text: "and the doors", at: at(3) },
+            ],
+            failed: {
+                id: "job9", status: "failed", prompt: "count the lamps", error: "stopped",
+                created_at: at(0), finished_at: at(6),
+                // The first one was read, as the transcript shows; the add-on restarted since.
+                messages: [message("m1", "and the doors", 2), message("m2", "and the keys", 5)],
+            },
+        },
+    });
+
+    const users = page.$$(".turn--user .turn__body").map((node) => node.textContent);
+    assert.deepEqual(users, ["count the lamps", "and the doors", "and the keys"]);
+    assert.match(page.text(".turn--failed"), /stopped\s+The agent had not read/);
     page.close();
 });

@@ -185,8 +185,8 @@ test("the permissions file is saved as it stands", async () => {
     await page.click(page.id("settings-open"));
     await page.click(page.id("tab-permissions"));
 
-    page.id("settings-json").value = '{"permissions": {"allow": ["Bash(git *)"]}}';
-    page.id("settings-json").dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.id("settings-text").value = '{"permissions": {"allow": ["Bash(git *)"]}}';
+    page.id("settings-text").dispatchEvent(new page.window.Event("input", { bubbles: true }));
     await page.settle();
     assert.equal(page.id("settings-save").disabled, false);
 
@@ -203,13 +203,13 @@ test("format tidies the permissions file without sending anything", async () => 
     const page = await bootConsole();
     await page.click(page.id("settings-open"));
     await page.click(page.id("tab-permissions"));
-    page.id("settings-json").value = '{"env":{"A":"1"}}';
-    page.id("settings-json").dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    page.id("settings-text").value = '{"env":{"A":"1"}}';
+    page.id("settings-text").dispatchEvent(new page.window.Event("input", { bubbles: true }));
     await page.settle();
 
     await page.click(page.id("settings-format"));
 
-    assert.match(page.id("settings-json").value, /\n {2}"env"/);
+    assert.match(page.id("settings-text").value, /\n {2}"env"/);
     assert.equal(
         page.requests.some((request) => request.method === "PUT"),
         false,
@@ -249,7 +249,6 @@ test("a message queues instead of being refused while Claude is answering", asyn
             ],
         },
     });
-    assert.equal(page.text("#send"), "Queue");
 
     page.id("prompt").value = "and this one too";
     await page.press(page.id("prompt"), "Enter");

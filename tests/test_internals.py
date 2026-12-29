@@ -1247,12 +1247,14 @@ def test_a_running_turn_is_read_again_only_once_it_has_said_more(addon, monkeypa
 
 
 def test_a_turn_whose_cli_is_gone_says_so(addon, monkeypatch):
-    monkeypatch.setattr(addon.agent_claude, "installed_version", lambda force=False: None)
     job = addon.create_job({"prompt": "nobody to ask"})
+    monkeypatch.setattr(addon.agent_claude, "installed_version", lambda force=False: None)
 
     addon.run_job(job["id"])
 
-    assert "Claude Code is not installed yet" in addon.read_job(job["id"])["error"]
+    failed = addon.read_job(job["id"])
+    assert "Claude Code is not installed yet" in failed["error"]
+    assert failed["code"] == "not_installed"
 
 
 def test_a_conversation_without_a_transcript_reads_as_empty(addon, transcripts_dir):

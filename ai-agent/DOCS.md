@@ -429,7 +429,9 @@ taking messages, when it left work in the background.
 **Errors.** Every refusal is `{"error": "…"}`, a sentence for a person. The ones a program can do
 something about have a `code` as well: `limits` (`429`, with `window`, `resets_at` and a
 `Retry-After` header), `not_installed` and `not_signed_in` (both `503`), `not_running` and
-`not_supported` (both `409`).
+`not_supported` (both `409`). A failed job has a `code` of its own when the
+reason is `not_installed` or `not_signed_in`. The second comes from a request only for Antigravity: Claude Code can also work
+on an API key of yours, so there it is the job that fails with it.
 
 **Sending again.** When the answer to a `POST /jobs` or `POST /chat` is lost, send the same body
 again with the same `request_id`, a string of your own of up to 100 letters, digits and `._:-`.

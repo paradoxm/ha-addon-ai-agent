@@ -293,3 +293,14 @@ def test_a_skill_whose_update_fails_stays_as_it_was(addon, client, monkeypatch):
     assert install(client, tar_skill(name="never-there")).status == 500
     assert (addon.agent_claude.SKILLS_DIR / "kept" / "old.txt").read_text() == "still here"
     assert not (addon.agent_claude.SKILLS_DIR / "never-there").exists()
+
+
+def test_a_skill_that_is_a_link_is_deleted_and_what_it_points_at_is_not(addon, client, tmp_path):
+    (tmp_path / "SKILL.md").write_text("mine")
+    link = addon.agent_claude.SKILLS_DIR / "linked"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(tmp_path)
+
+    assert client.request("DELETE", "/skills/linked").status == 200
+    assert not link.is_symlink()
+    assert (tmp_path / "SKILL.md").read_text() == "mine"

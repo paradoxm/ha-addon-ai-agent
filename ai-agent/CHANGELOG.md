@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- The console and the add-on's configuration page are in Russian when Home Assistant is. The
+  console follows the language of your Home Assistant profile; opened on its own, the browser's.
+  Other languages get English, as before.
+- Error texts that come from the server or from the agents themselves stay in English.
+
 ## 1.7.1
 
 In the console:

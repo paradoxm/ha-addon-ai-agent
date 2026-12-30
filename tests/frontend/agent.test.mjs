@@ -47,7 +47,7 @@ test("the page opens on the agent the add-on remembers and offers the others", a
     assert.equal(page.id("agent").value, "claude");
     assert.deepEqual(
         page.$$("#agent option").map((option) => option.textContent),
-        ["Claude Code", "Antigravity", "Add an agent…"],
+        ["Claude Code", "Antigravity", "Set up agents…"],
     );
     assert.equal(page.document.documentElement.dataset.agent, "claude");
     page.close();

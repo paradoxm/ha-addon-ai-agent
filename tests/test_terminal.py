@@ -1,6 +1,7 @@
 """The Sign in button: what the terminal behind it runs, and how DeepSeek gets its key."""
 
 import http.server
+import json
 import subprocess
 import sys
 import threading
@@ -85,7 +86,7 @@ def deepseek_login(tmp_path):
                 "PATH": "/usr/bin:/bin",
                 "DEEPSEEK_BALANCE_URL": f"http://127.0.0.1:{port}/user/balance",
             },
-            input=f"{key}\n",
+            input=f"2\n{key}\n",
             capture_output=True,
             text=True,
             timeout=20,
@@ -131,6 +132,63 @@ def test_a_key_that_is_none_replaces_nothing(deepseek_login, tmp_path, key, answ
 
     assert done.returncode == 1 and said in done.stdout
     assert file.read_text() == "sk-the-old-one"
+
+
+@pytest.fixture
+def account_login(tmp_path):
+    """Chooses the account, with the Harness ending as told. It has an API key from before."""
+    (tmp_path / ".dsh").mkdir()
+    (tmp_path / ".dsh" / ".env").write_text("the old key")
+
+    def run(way="1", ends=0):
+        dsh = tmp_path / "dsh"
+        dsh.write_text(
+            '#!/bin/sh\n[ "$1" = --version ] && echo 1.2.3 && exit\n'
+            f'cat "$4" > "$HOME/patch"; echo "$DSH_VERSION" > "$HOME/version"; exit {ends}\n'
+        )
+        dsh.chmod(0o755)
+        return subprocess.run(  # noqa: S603 - our own script
+            [ADDON_DIR / "deepseek-login"],
+            env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"},
+            input=f"{way}\n",
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+    return run
+
+
+def test_an_account_takes_the_place_of_a_key(account_login, tmp_path):
+    done = account_login()
+
+    assert done.returncode == 0 and "Signed in" in done.stdout
+    assert not (tmp_path / ".dsh" / ".env").exists()
+    rows = {row.get("id"): row for row in json.loads((tmp_path / "patch").read_text())}
+    assert rows["headless-runner"]["disabled"] and not rows["deepseek-account"]["disabled"]
+    assert (tmp_path / "version").read_text() == "1.2.3\n"
+
+
+@pytest.mark.parametrize(
+    ("way", "ends", "said"), [("1", 1, "Nobody was signed in"), ("yes", 0, "That is neither")]
+)
+def test_a_sign_in_that_came_to_nothing_leaves_the_key(account_login, tmp_path, way, ends, said):
+    done = account_login(way, ends)
+
+    assert done.returncode == 1 and said in done.stdout
+    assert (tmp_path / ".dsh" / ".env").read_text() == "the old key"
+
+
+def test_a_key_takes_the_place_of_an_account(deepseek_login, tmp_path):
+    (tmp_path / ".dsh").mkdir()
+    account = tmp_path / ".dsh" / ".credentials.yaml"
+    account.write_text("an account")
+
+    deepseek_login("sk-0123456789abcdef", 401)
+    assert account.exists()
+    deepseek_login("sk-0123456789abcdef")
+    assert not account.exists()
 
 
 def test_without_the_network_the_key_is_kept_and_the_doubt_is_said(deepseek_login):

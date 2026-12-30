@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+- **DeepSeek can be signed in to with an account**, and not only with an API key: *Sign in* asks
+  which. Open the link, allow it, and paste back the address the browser ends up at. It is paid
+  from the same balance as a key; DeepSeek sells no plan.
+
 ## 2.1.1
 
 - While an agent is being downloaded, the top of the page says so, and moves. It used to say in

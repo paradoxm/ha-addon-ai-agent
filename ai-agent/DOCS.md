@@ -10,7 +10,7 @@ terminal, and an HTTP API for sending prompts and collecting the results:
 | **Codex** | OpenAI | a ChatGPT plan or an API key |
 | **Qwen Code** | Alibaba | a Qwen plan, or an API key of any service that speaks OpenAI's protocol |
 | **Kimi Code** | Moonshot AI | a Kimi account with a plan |
-| **DeepSeek** | DeepSeek | an API key, paid by use |
+| **DeepSeek** | DeepSeek | a DeepSeek account or an API key, paid by use |
 
 DeepSeek is run by DeepSeek Harness, a program of its own maker that is still a preview. The add-on
 installs the version it was tried with, and a newer one comes with an update of the add-on. It
@@ -95,7 +95,7 @@ is left is to follow what it says. The same by hand, in **Terminal**:
 | Codex | `codex login --device-auth` | open the link, type in the code it shows. ChatGPT refuses the code until *Settings → Security → device code sign-in* is on |
 | Qwen Code | `qwen -i /auth` | choose a service in its menu, then its key or link |
 | Kimi Code | `kimi login` | open the link and confirm. The account needs a plan that includes Kimi Code: a free one signs in, and is then refused |
-| DeepSeek | `deepseek-login` | paste an API key from platform.deepseek.com; it is tried at once |
+| DeepSeek | `deepseek-login` | choose an account or an API key. For an account, open the link, allow it, and paste back the address the browser ends up at, though the page there does not open. A key from platform.deepseek.com is tried at once |
 
 ### Staying signed in
 

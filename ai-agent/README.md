@@ -10,7 +10,7 @@ automations and services on your network can put them to work through one HTTP A
   so a caller stays as it is when you change the agent. It takes files, conversations and
   messages to work under way.
 - **Your plan instead of a bill per request**: each agent is its maker's own program, signed in
-  with the account you have. DeepSeek is the exception, with an API key only.
+  with the account you have. DeepSeek is the exception: it has no plan, and is paid by use.
 - **The agents you want**: tick them, and each is downloaded and offers to sign you in.
 - **A console** in the sidebar, with streamed replies, a queue and your earlier conversations.
 - **All at once**: a turn of one never waits for another.

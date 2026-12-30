@@ -1,10 +1,40 @@
 #!/usr/bin/env bash
-# Asks for a DeepSeek API key, tries it, and keeps it where only this agent can read it.
-# DeepSeek Harness takes it from there; see agent_deepseek.py.
+# Signs in to DeepSeek, with an account or with an API key, and keeps what it gets where only
+# this agent can read it. DeepSeek Harness takes it from there; see agent_deepseek.py.
 set -euo pipefail
 umask 077
 
-echo "DeepSeek is paid by use, with an API key. Make one here and copy it:"
+state="${HOME}/.dsh"
+echo "DeepSeek is paid by use, from the balance you top up on its site. Sign in with:"
+echo "  1  your DeepSeek account, in the browser"
+echo "  2  an API key"
+read -rp "1 or 2, then Enter: " way
+
+if [ "${way}" = 1 ]; then
+    patch="$(mktemp)"
+    trap 'rm -f "${patch}"' EXIT
+    # A single turn has these parts of the Harness switched off, and the runner is the turn.
+    cat > "${patch}" <<JSON
+[{"id": "headless-runner", "disabled": true},
+ {"id": "credentials", "disabled": false},
+ {"id": "authorization", "disabled": false},
+ {"id": "deepseek-account", "disabled": false, "config": ${DEEPSEEK_ACCOUNT_CONFIG:-{\}}},
+ {"insert": [{"id": "ai-agent-sign-in", "name": "/usr/local/share/deepseek-sign-in.mjs"}]}]
+JSON
+    if ! DSH_VERSION="$(dsh --version)" dsh --profile headless --patch "${patch}" sign-in; then
+        echo "Nobody was signed in, and nothing was changed. Run deepseek-login to try again."
+        exit 1
+    fi
+    rm -f "${state}/.env"
+    echo "Signed in. You can close this tab."
+    exit 0
+elif [ "${way}" != 2 ]; then
+    echo "That is neither. Nothing was changed; run deepseek-login to try again."
+    exit 1
+fi
+
+echo
+echo "Make a key here and copy it:"
 echo "  https://platform.deepseek.com/api_keys"
 echo
 read -rsp "Paste the key and press Enter (it is not shown): " key
@@ -23,8 +53,9 @@ if [ "${code}" = 401 ]; then
     echo "DeepSeek does not know this key. Nothing was changed; run deepseek-login to try again."
     exit 1
 fi
-mkdir -p "${HOME}/.dsh"
-printf 'DEEPSEEK_API_KEY=%s\n' "${key}" > "${HOME}/.dsh/.env"
+mkdir -p "${state}"
+printf 'DEEPSEEK_API_KEY=%s\n' "${key}" > "${state}/.env"
+rm -f "${state}/.credentials.yaml"
 if [ "${code}" = 200 ]; then
     echo "The key works. You can close this tab."
 else

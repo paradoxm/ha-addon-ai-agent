@@ -65,7 +65,7 @@ __all__ = [
 ]
 
 NAME = "DeepSeek"
-ABOUT = "DeepSeek's own Harness. An API key, paid by use."
+ABOUT = "DeepSeek's own Harness. An account or an API key, paid by use."
 ACCOUNT = Account("deepseek")
 HOME = ACCOUNT.home
 STATE = HOME / ".dsh"
@@ -75,6 +75,9 @@ VERSION = "0.4.0-rc.2"
 INSTALLER = "/usr/local/bin/deepseek-install"
 # Written by deepseek-login and read by dsh itself: so the key is on no command line.
 KEY_PATH = STATE / ".env"
+# Where dsh keeps the account it is signed in with, and the name it has there.
+ACCOUNT_PATH = STATE / ".credentials.yaml"
+ACCOUNT_RECORD = "deepseek-account-platform/default"
 # Not dsh's own folder: it compresses what it keeps there, and takes no mixture.
 SESSIONS = STATE / "ai-agent-sessions"
 MCP_CONFIG_PATH = STATE / "mcp.json"
@@ -196,7 +199,7 @@ def patch(job: dict) -> list[dict]:
     file may replace the settings of any. The file is YAML, of which JSON is a part."""
     model = job.get("model") or NO_MODEL
     route = {
-        "provider": "deepseek-official",
+        "provider": "deepseek-account" if has_account() else "deepseek-official",
         "model": MODELS[0] if model == NO_MODEL else model,
         "reasoningEffort": LEVELS.get(job.get("effort") or DEFAULT_EFFORT, "high"),
     }
@@ -212,6 +215,10 @@ def patch(job: dict) -> list[dict]:
         {"id": "session-title-llm", "disabled": True},
         {"id": "agent-default-model", "config": route},
     ]
+    if has_account():
+        # A single turn is made for a key, and has these switched off.
+        parts = ("credentials", "authorization", "deepseek-account")
+        rows += [{"id": part, "disabled": False} for part in parts]
     allowed = [TOOLS.get(tool, tool) for tool in job.get("tools") or []]
     if job.get("lean"):
         idle = [part for part, tools in TOOL_PARTS.items() if not tools.intersection(allowed)]
@@ -302,6 +309,9 @@ def stream_result(bookkeeping: Path) -> dict | None:
     reason = last[0].get("reason") or {}
     failed = reason.get("kind") != "completed"
     failure = last[0].get("message") or (reason.get("error") or {}).get("message")
+    if failed and not failure and not signed_in():
+        # An account DeepSeek no longer accepts: dsh forgets it, and ends the turn without a word.
+        failure = f"{NAME} no longer accepts the sign-in: press Sign in in the console"
     tools = {each.get("callId"): each.get("tool") for each in events(bookkeeping, "tool_call")}
     refused = {
         str(tools.get(each.get("callId")))
@@ -404,8 +414,13 @@ def delete_session(session: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
+def has_account() -> bool:
+    """dsh takes the record out by itself when DeepSeek no longer accepts it."""
+    return ACCOUNT_PATH.is_file() and ACCOUNT_RECORD in ACCOUNT_PATH.read_text()
+
+
 def signed_in(force: bool = False) -> bool:
-    return KEY_PATH.is_file()
+    return has_account() or KEY_PATH.is_file()
 
 
 # --------------------------------------------------------------------------- #

@@ -233,7 +233,9 @@ MEMORY = {
 for agent, path in MEMORY.items():
     check(f"{agent} is told", "do not read, list, change" in " ".join(path.read_text().split()))
 rules = json.loads(Path("/etc/claude-code/managed-settings.json").read_text())["permissions"]
-check("Claude Code has the rule", "Read(//data/home-antigravity/**)" in rules["deny"])
+for agent in set(MEMORY) - {"claude"}:
+    denied = {f"{verb}(//data/home-{agent}/**)" for verb in ("Read", "Edit")}
+    check(f"Claude Code has the rule for {agent}", denied <= set(rules["deny"]))
 rules = Path("/data/home-antigravity/.gemini/antigravity-cli/settings.json").read_text()
 check("Antigravity has the rule", "read_file(/data/home-claude)" in rules)
 

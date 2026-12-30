@@ -240,3 +240,37 @@ def test_an_agent_with_broken_settings_does_not_stop_the_rest(addon, client):
         path.unlink() if before is None else path.write_text(before)
 
     assert not ready.WAITING
+
+
+def test_a_job_with_files_of_its_own_is_not_given_a_process_of_the_chat(client):
+    for _ in range(2):
+        run(client, lean=False, system_prompt=None)
+    ready.LATEST.clear()
+    keep()
+    assert ready.WAITING
+
+    assert run(client, lean=False, system_prompt=None, chat=False)["started_ahead"] is False
+
+
+def test_a_program_that_ends_at_once_is_not_started_over_and_over(client, monkeypatch):
+    run(client)
+    run(client)
+    keep()
+    for each in ready.WAITING:
+        os.killpg(each.process.pid, 9)
+        each.process.wait()
+    ready.CHANGED.clear()
+
+    keep()
+
+    assert not ready.CHANGED.is_set(), "or the loop goes round without a pause"
+
+
+def test_a_deleted_conversation_is_not_kept_loaded(client):
+    session = run(client)["session_id"]
+    keep()
+    assert any(each.resume == session for each in ready.WAITING)
+
+    assert client.send_json("DELETE", f"/chat/sessions/{session}").status == 200
+
+    assert not ready.LATEST and not any(each.resume == session for each in ready.WAITING)

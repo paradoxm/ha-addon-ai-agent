@@ -119,6 +119,8 @@ def take(agent: str, argv: list, resume: str | None) -> Waiting | None:
         if resume:
             # Whoever else has this conversation loaded is about to be behind.
             discard(lambda each: each.resume == resume)
+        if found or resume:
+            CHANGED.set()
         return found
 
 
@@ -127,13 +129,21 @@ def discard(which) -> None:
         gone = [each for each in WAITING if which(each)]
         WAITING[:] = [each for each in WAITING if each not in gone]
         DISCARDED.extend(gone)
-    if gone:
-        CHANGED.set()
 
 
 def clear(agent: str) -> None:
     """What was loaded at the start is out of date: settings, memory, skills or the CLI."""
     discard(lambda each: each.agent == agent)
+    CHANGED.set()
+
+
+def forget(session: str) -> None:
+    """The conversation is deleted, so nobody asks its next question."""
+    with LOCK:
+        for agent in [agent for agent, (_, latest, _) in LATEST.items() if latest == session]:
+            del LATEST[agent]
+    discard(lambda each: each.resume == session)
+    CHANGED.set()
 
 
 def start(way: dict, argv: list, resume: str | None) -> Waiting:

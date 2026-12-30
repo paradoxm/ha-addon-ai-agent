@@ -1219,8 +1219,10 @@ def has_session(session: str) -> bool:
 
 
 def delete_session(session: str) -> None:
-    """The transcript is the only place a conversation lives."""
-    (sessions_dir() or CHAT_DIR).joinpath(f"{safe_name(session)}.jsonl").unlink()
+    """The transcript, and the folder beside it: what subagents said, and long tool results."""
+    folder = (sessions_dir() or CHAT_DIR) / safe_name(session)
+    folder.with_name(f"{session}.jsonl").unlink()
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def read_windows() -> dict:

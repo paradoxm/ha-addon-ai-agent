@@ -1,5 +1,8 @@
 """What every caller of the API can rely on, whatever route they ask for."""
 
+from concurrent.futures import ThreadPoolExecutor
+
+import common
 import pytest
 from conftest import API_TOKEN
 
@@ -190,3 +193,38 @@ def test_a_stranger_does_not_end_the_processes_started_ahead(addon, client, monk
     client.request("PUT", "/settings", body=b"{}", token="wrong")
 
     assert ended == []
+
+
+def test_an_agent_named_by_something_other_than_a_name_is_refused(client):
+    asked = client.send_json("POST", "/jobs", {"prompt": "hi", "agent": ["claude"]})
+    chosen = client.send_json("PUT", "/agents", {"enabled": [["claude"]]})
+
+    assert (asked.status, chosen.status) == (400, 400)
+
+
+def test_the_jobs_of_an_agent_that_is_off_can_still_be_listed(addon, client):
+    job = client.send_json("POST", "/jobs", {"prompt": "hi", "agent": "codex"}).json
+    client.send_json("POST", f"/jobs/{job['id']}/cancel")
+    client.send_json("PUT", "/agents", {"enabled": ["claude"]})
+    try:
+        listed = client.get("/jobs?agent=codex")
+    finally:
+        client.send_json("PUT", "/agents", {"enabled": list(addon.AGENTS)})
+
+    assert job["id"] in {each["id"] for each in listed.json["jobs"]}
+
+
+def test_two_turns_may_save_the_same_file_at_once(tmp_path):
+    def save(text):
+        for _ in range(200):
+            common.write_text_atomic(tmp_path / "prompt.md", text)
+
+    with ThreadPoolExecutor(4) as pool:
+        for done in [pool.submit(save, text) for text in "abcd"]:
+            done.result()
+
+    assert [each.name for each in tmp_path.iterdir()] == ["prompt.md"]
+
+
+def test_a_command_of_nothing_but_spaces_has_no_target():
+    assert common.tool_target({"command": "  "}) == ""

@@ -1,7 +1,7 @@
 """The one place that knows which agents there are.
 
 api.py works with an `Agent` and never asks which one it has. Another agent is a module with
-these names, a line in AGENTS, and its user in the Dockerfile.
+these names, a line in AGENTS, a user in the Dockerfile and its options in config.yaml.
 """
 
 import functools
@@ -13,6 +13,10 @@ from typing import Any, Protocol, cast
 
 import agent_antigravity
 import agent_claude
+import agent_codex
+import agent_deepseek
+import agent_kimi
+import agent_qwen
 from common import Account
 
 
@@ -22,6 +26,9 @@ class Agent(Protocol):
 
     @property
     def NAME(self) -> str: ...
+    # One line for somebody choosing: whose it is, and what signing in takes.
+    @property
+    def ABOUT(self) -> str: ...
     @property
     def ACCOUNT(self) -> Account: ...
     @property
@@ -34,8 +41,9 @@ class Agent(Protocol):
     def SPAWN_LOCK(self) -> threading.Lock: ...
     @property
     def SKILLS_DIR(self) -> Path: ...
+    # None when they are not a JSON file of their own; then `config` among the files has them.
     @property
-    def SETTINGS_PATH(self) -> Path: ...
+    def SETTINGS_PATH(self) -> Path | None: ...
     @property
     def EDITABLE_FILES(self) -> dict[str, dict[str, Any]]: ...
     @property
@@ -116,10 +124,24 @@ class AsItself:
         return acting
 
 
-def _registered(**modules: Agent) -> dict[str, Agent]:
+# Any and not Agent: mypy takes no method of an object for a function of a module, which is what
+# the modules that keep their conversations in common.Chats have. test_contract.py asks for all.
+def _registered(**modules: Any) -> dict[str, Agent]:
     return {name: cast(Agent, AsItself(module)) for name, module in modules.items()}
 
 
-# The names a caller uses for them, and the order the console offers them in. The first answers
-# a request that names nobody, unless the options say otherwise.
-AGENTS = _registered(antigravity=agent_antigravity, claude=agent_claude)
+# The names a caller uses for them, and the order the console offers them in. Which of them are
+# switched on is the user's to say; a new installation begins with the first.
+AGENTS = _registered(
+    claude=agent_claude,
+    antigravity=agent_antigravity,
+    codex=agent_codex,
+    qwen=agent_qwen,
+    kimi=agent_kimi,
+    deepseek=agent_deepseek.cli,
+)
+
+if __name__ == "__main__":
+    # For run.sh, which opens a terminal for each.
+    for _name, _agent in AGENTS.items():
+        print(_name, _agent.HINTS["sign_in"], sep="\t")

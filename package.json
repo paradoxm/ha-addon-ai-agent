@@ -4,6 +4,7 @@
   "description": "Development-only tooling. Nothing here ships inside the add-on image, which copies www/ verbatim and installs no Node runtime.",
   "scripts": {
     "test": "node --test --test-force-exit tests/frontend/*.test.mjs",
+    "coverage": "node --test --test-force-exit --experimental-test-coverage --test-coverage-include='ai-agent/www/*.js' --test-coverage-lines=98 tests/frontend/*.test.mjs",
     "lint": "eslint ai-agent/www tests/frontend"
   },
   "devDependencies": {

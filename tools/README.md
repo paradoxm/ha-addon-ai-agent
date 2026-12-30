@@ -1,7 +1,7 @@
 # tools
 
 Development helpers. None of these ship inside the add-on image, which copies
-`www/`, the Python files and the two shell scripts and installs no Node runtime.
+`www/`, the Python files and the shell scripts and installs no Node runtime.
 
 ## Before a push
 
@@ -9,8 +9,8 @@ Development helpers. None of these ship inside the add-on image, which copies
 tools/check.sh
 ```
 
-All of what follows in one go: linters, both suites, server coverage below 100% of statements
-failing the run, a scan for credentials, the image build and the isolation check. After the
+All of what follows in one go: linters, both suites, coverage below 98% of the lines of the server or of
+the console failing the run, or other than what the badge in `../README.md` says, a scan for credentials, the image build and the isolation check. After the
 push, the same image from what was really published:
 
 ```bash
@@ -31,8 +31,8 @@ python3 -m pytest tests -q          # the API, over HTTP, with stand-in CLIs
 npm install && npm test             # the UI, in a DOM, with a stand-in API
 ```
 
-`tests/conftest.py` sets up a throwaway `/data`, puts `stub-claude.py` on `PATH` as
-`claude` and `stub-agy.py` as `agy`, and starts the real server on a port the OS picks. The stand-in answers
+`tests/conftest.py` sets up a throwaway `/data`, has `stand_ins.py` put a stand-in on `PATH` for
+each CLI, and starts the real server on a port the OS picks. The stand-in answers
 the invocations the add-on makes and, for a run, produces genuine `stream-json`
 output and a session transcript in the layout Claude Code uses — including the
 records the real CLI writes for a slash command, which is what makes the chat, the
@@ -45,20 +45,18 @@ testable without an account. Its behaviour is steered by `STUB_SLEEP`, `STUB_FAI
 and drives them the way a person does. Node's own test runner, one dev dependency,
 no framework and no build step — the UI is three static files on purpose.
 
-Line coverage of the server:
+Line coverage:
 
 ```bash
-python3 -m coverage run --source=ai-agent -m pytest tests -q
-python3 -m coverage report --show-missing
+python3 -m pytest tests -q --cov=ai-agent --cov-report=term-missing
+npm run coverage
 ```
-
-The interface has tests of its own.
 
 ## Linting
 
 ```bash
 python3 -m ruff check          # configured in ruff.toml
-python3 -m mypy ai-agent/api.py ai-agent/make_token.py tools/*.py --ignore-missing-imports
+python3 -m mypy ai-agent/api.py ai-agent/make_token.py ai-agent/move_options.py tools/*.py --ignore-missing-imports
 npm run lint                   # configured in eslint.config.mjs
 ```
 
@@ -70,6 +68,7 @@ what stops them accumulating as decoration.
 
 ```bash
 python3 tools/serve-ui.py            # http://127.0.0.1:8099
+FIRST_START=1 python3 tools/serve-ui.py    # as somebody sees it who has just installed it
 node tools/shoot-ui.mjs              # screenshots to /tmp/ui-shots
 ```
 
@@ -86,7 +85,7 @@ only a rendered page reveals.
 docker build -t ai-agent ai-agent && tools/check-isolation.sh ai-agent
 ```
 
-Starts the image with the stand-in CLIs and, as each agent's own user, tries to reach the other's
+Starts the image with the stand-in CLIs and, as each agent's own user, tries to reach the others'
 files, processes and terminal, the options, the tokens and the API.
 
 `tools/first_start_probe.py` starts the image without an API token and sees that it makes one;
@@ -95,8 +94,9 @@ files, processes and terminal, the options, the tokens and the API.
 ## Another agent
 
 The server and the console know no agent by name. One more is a module with the names listed in
-`agents.Agent`, a line in `agents.AGENTS`, its user in the `Dockerfile`, its terminal in `run.sh`
-and `nginx.conf`, and its options. `tests/test_contract.py` then runs against it as it is.
+`agents.Agent`, of which `agent_defaults.py` has the ones it does without, a line in
+`agents.AGENTS`, its user in the `Dockerfile`, a section of options in `config.yaml` and the
+translations, a colour in `style.css`, and a stand-in in `stand_ins.py`. `tests/test_contract.py` then runs against it as it is.
 
 ## Another language
 

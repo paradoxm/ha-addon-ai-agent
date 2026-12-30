@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Asks for a DeepSeek API key, tries it, and keeps it where only this agent can read it.
+# Claude Code takes it from there; see agent_deepseek.py.
+set -euo pipefail
+umask 077
+
+echo "DeepSeek is paid by use, with an API key. Make one here and copy it:"
+echo "  https://platform.deepseek.com/api_keys"
+echo
+read -rsp "Paste the key and press Enter (it is not shown): " key
+echo
+key="$(printf '%s' "${key}" | tr -d '[:space:]')"
+if [[ ! "${key}" =~ ^[A-Za-z0-9_-]{8,}$ ]]; then
+    echo "That does not look like a key. Nothing was changed; run deepseek-login to try again."
+    exit 1
+fi
+
+# Through stdin, because a command line can be read by the other agents.
+code="$(printf 'header = "Authorization: Bearer %s"\n' "${key}" \
+    | curl -s -m 20 -o /dev/null -w '%{http_code}' -K - \
+        "${DEEPSEEK_BALANCE_URL:-https://api.deepseek.com/user/balance}" || true)"
+if [ "${code}" = 401 ]; then
+    echo "DeepSeek does not know this key. Nothing was changed; run deepseek-login to try again."
+    exit 1
+fi
+printf '%s' "${key}" > "${HOME}/.deepseek-key"
+if [ "${code}" = 200 ]; then
+    echo "The key works. You can close this tab."
+else
+    echo "The key is saved, but DeepSeek could not be asked whether it works."
+fi

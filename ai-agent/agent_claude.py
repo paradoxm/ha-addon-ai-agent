@@ -48,14 +48,16 @@ from common import (
 )
 
 NAME = "Claude Code"
-ACCOUNT = Account("claude")
+ABOUT = "Anthropic. A Claude plan or an API key."
+# agent_deepseek.py runs a second copy of this module, under a user of its own.
+ACCOUNT = Account(globals().get("WHOSE", "claude"))
 HOME = ACCOUNT.home
 CHAT_DIR = ACCOUNT.chat_dir
 SKILLS_DIR = HOME / ".claude" / "skills"
 # Slash commands of its own that work without a terminal; the value form needs 2.1.205+.
 COMMANDS = ("compact",)
 # What the console tells a person to type, and what it calls this agent's memory file.
-HINTS = {"sign_in": "claude", "mcp_add": "claude mcp add", "memory": "CLAUDE.md"}
+HINTS = {"sign_in": "claude auth login", "mcp_add": "claude mcp add", "memory": "CLAUDE.md"}
 
 # `claude install` writes here, on the persistent volume, so an update outlives a
 # restart. Nothing is packaged in the image: the first start installs it.

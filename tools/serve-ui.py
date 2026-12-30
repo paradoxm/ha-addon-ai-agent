@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Serve the add-on's UI on this machine, so a layout can be looked at.
 
-Runs the real `api.py` against a throwaway /data with `stub-claude.py` standing in
-for the CLI, and serves `www/` in front of it the way nginx does in the image —
-static files at the root, the API under /api/. Nothing here ships.
+Runs the real `api.py` against a throwaway /data with stand-ins for the CLIs, and serves
+`www/` in front of it the way nginx does in the image: static files at the root, the API
+under /api/. Nothing here ships.
 
     python3 tools/serve-ui.py            # http://127.0.0.1:8099
     python3 tools/serve-ui.py 9000
+    FIRST_START=1 python3 tools/serve-ui.py    # as somebody sees it who has just installed it
 
 The point is the pixels: jsdom can drive the page but cannot show it, and this
 add-on's UI has been broken twice by things that only a rendered page reveals.
@@ -15,7 +16,6 @@ add-on's UI has been broken twice by things that only a rendered page reveals.
 import http.client
 import json
 import os
-import shutil
 import socketserver
 import sys
 import tempfile
@@ -23,6 +23,8 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import stand_ins
 
 HERE = Path(__file__).resolve().parent
 ADDON = HERE.parent / "ai-agent"
@@ -44,17 +46,18 @@ DATA = Path(tempfile.mkdtemp(prefix="serve-ui-"))
     )
 )
 BIN = DATA / "bin"
-BIN.mkdir()
-shutil.copy(HERE / "stub-claude.py", BIN / "claude")
-(BIN / "claude").chmod(0o755)
-shutil.copy(HERE / "stub-agy.py", BIN / "agy")
-(BIN / "agy").chmod(0o755)
+stand_ins.stage(DATA, lambda _agent: BIN)
+if os.environ.get("FIRST_START"):
+    (DATA / "agents.json").write_text('{"enabled": ["claude"], "chosen": false}')
 os.environ["PATH"] = f"{BIN}{os.pathsep}{os.environ['PATH']}"
 os.environ["ADDON_DATA"] = str(DATA)
 
 os.environ["ADDON_INTERNAL_TOKEN"] = TOKEN = "serve-ui-only"  # noqa: S105 - throwaway
 sys.path.insert(0, str(ADDON))
 import api  # noqa: E402  the environment above has to be in place first
+
+# The CLIs are stand-ins already, so switching an agent on has nothing to download.
+api.start_update = lambda *_given, **_more: {}
 
 if os.environ.get("FAKE_USAGE"):
     # This machine has no sign-in, so the real reading is "not available" and the usage

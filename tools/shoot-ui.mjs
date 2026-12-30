@@ -79,7 +79,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
         await settle(page, 1200);
         await page.click("#settings-open");
         await settle(page, 500);
-        for (const tab of ["usage", "updates", "mcp", "memory", "config"]) {
+        for (const tab of ["usage", "agents", "updates", "mcp", "memory", "config"]) {
             await page.click(`#tab-${tab}`);
             await settle(page, 700);
             await shoot(page, `settings-${tab}`);

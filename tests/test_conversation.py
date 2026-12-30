@@ -318,7 +318,7 @@ def test_only_the_commands_the_chat_knows_are_accepted(client):
     answer = client.send_json("POST", "/chat", {"prompt": "x", "command": "login"})
 
     assert answer.status == 400
-    assert "command must be one of" in answer.json["error"]
+    assert "has no command 'login'" in answer.json["error"]
 
 
 @pytest.mark.parametrize(

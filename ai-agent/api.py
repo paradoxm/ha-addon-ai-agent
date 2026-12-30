@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HTTP API in front of the coding agents: Claude Code and Google Antigravity.
+"""HTTP API in front of the coding agents.
 
 Everything lives inside the add-on's own /data volume, which Home Assistant keeps
 across restarts and add-on updates, so no HA folder needs to be mapped and no
@@ -11,18 +11,19 @@ other add-on needs filesystem access:
     /data/jobs/<id>/stream.jsonl        the CLI's streaming output, written as it
                                         runs so a reply can be read in progress
     /data/jobs/<id>/agent.log           stderr
+    /data/agents.json                   which agents are on
     /data/update-<agent>.json           progress of an agent's last update
 
 Each agent has a Unix user of its own and a home under /data, home-<agent>, where its CLI
 keeps the sign-in, settings, skills and conversations; see Account in common.py. The agents
 are known only to agents.py: everything here works with whichever it is given.
 
-Turns of both agents run side by side. An update replaces the very binary a turn is
-executing, so it waits for that agent's turns and holds back new ones — the other agent
-carries on.
+Turns of different agents run side by side. An update replaces the very binary a turn is
+executing, so it waits for that agent's turns and holds back new ones — the others
+carry on.
 
 SECURITY NOTE. A job prompt and an installed skill run with commands pre-approved and
-unrestricted outbound network. As the agent's user they cannot open the other agent's files,
+unrestricted outbound network. As the agent's user they cannot open another agent's files,
 /data/options.json or this API without its token — but they can read their own agent's
 credentials. The list of allowed tools is a convenience, not a boundary: only install skills
 and accept job inputs you would run on your own machine.
@@ -43,6 +44,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import tomllib
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -138,6 +140,9 @@ CHAT_STATE_PATH = DATA / "chat.json"
 # Whose work it is when a request does not say. A caller written for the Claude Code add-on
 # names nobody; the options say who answers it, and the console's own choice does not.
 DEFAULT_AGENT = str(OPTIONS.get("default_agent") or next(iter(AGENTS)))
+# Which agents are switched on, and whether somebody chose them or they are the first start's.
+AGENTS_PATH = DATA / "agents.json"
+AGENTS_LOCK = threading.Lock()
 
 # A textarea is not a file editor. ~/.claude.json grows with every folder Claude Code
 # has been run in, and past a couple of megabytes the terminal is the right tool.
@@ -146,9 +151,38 @@ MAX_EDITABLE_BYTES = 2 * 1024 * 1024
 TOOL_NAME = re.compile(r"[A-Za-z_]{1,64}")
 
 
+def enabled_agents() -> list[str]:
+    stored = read_json(AGENTS_PATH, {}).get("enabled") or []
+    return [name for name in AGENTS if name in stored]
+
+
+def default_agent() -> str:
+    """The options' own, unless it was switched off since."""
+    enabled = enabled_agents()
+    return DEFAULT_AGENT if DEFAULT_AGENT in enabled else enabled[0]
+
+
+def first_agents() -> None:
+    """At the first start there is one agent, and the console asks which others are wanted.
+
+    An add-on from before there was a choice keeps those it has: their homes are there.
+    """
+    if AGENTS_PATH.exists():
+        return
+    known = [name for name, agent in AGENTS.items() if agent.ACCOUNT.home.is_dir()]
+    write_json(AGENTS_PATH, {"enabled": known or [DEFAULT_AGENT], "chosen": bool(known)})
+
+
 def agent_named(name) -> str:
+    """An agent that may be asked for something."""
     if name not in AGENTS:
         raise ApiError(400, f"agent must be one of {', '.join(AGENTS)}")
+    if name not in enabled_agents():
+        raise ApiError(
+            409,
+            f"{AGENTS[name].NAME} is switched off; switch it on in the console, under Settings",
+            code="agent_off",
+        )
     return str(name)
 
 
@@ -159,7 +193,7 @@ def chat_state() -> dict:
     agent = state.get("agent")
     sessions = state.get("sessions")
     return {
-        "agent": agent if agent in AGENTS else DEFAULT_AGENT,
+        "agent": agent if agent in enabled_agents() else default_agent(),
         "sessions": sessions if isinstance(sessions, dict) else {},
     }
 
@@ -330,6 +364,11 @@ def write_editable(agent: str, key: str, text: str) -> dict:
             json.loads(text)
         except ValueError as exc:
             raise ApiError(400, f"not valid JSON: {exc}") from exc
+    if entry["kind"] == "toml":
+        try:
+            tomllib.loads(text)
+        except ValueError as exc:
+            raise ApiError(400, f"not valid TOML: {exc}") from exc
     if entry["busy_conflicts"] and turns_running(agent):
         raise ApiError(
             409, f"{AGENTS[agent].NAME} is working; this file is its own and would be overwritten"
@@ -343,9 +382,17 @@ def write_editable(agent: str, key: str, text: str) -> dict:
     return {"key": key, "path": str(path), "bytes": len(text.encode())}
 
 
+def settings_path(agent: str) -> Path:
+    cli = AGENTS[agent]
+    if cli.SETTINGS_PATH is None:
+        raise ApiError(404, f"{cli.NAME} has no settings apart from its configuration file")
+    return cli.SETTINGS_PATH
+
+
 def read_settings(agent: str) -> dict:
+    path = settings_path(agent)
     with AGENTS[agent].ACCOUNT.acting():
-        return read_object(AGENTS[agent].SETTINGS_PATH)
+        return read_object(path)
 
 
 def write_settings(agent: str, text: str) -> dict:
@@ -377,7 +424,7 @@ def write_settings(agent: str, text: str) -> dict:
     if not isinstance(data.get("env", {}), dict):
         raise ApiError(400, "'env' must be an object")
 
-    path = AGENTS[agent].SETTINGS_PATH
+    path = settings_path(agent)
     with SETTINGS_LOCK, AGENTS[agent].ACCOUNT.acting():
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json(path, data)
@@ -828,7 +875,8 @@ def new_job(payload: dict) -> dict:
         if owner and owner != asked:
             raise ApiError(409, f"that conversation is with {owner}, not {asked}")
     agent_name = asked or owner or (console_agent() if chat and source == "console" else "")
-    agent_name = agent_name or DEFAULT_AGENT
+    # A conversation may be with an agent that was switched off since.
+    agent_name = agent_named(agent_name or default_agent())
     agent = AGENTS[agent_name]
     # The console's message is for the conversation it was written in, whatever is open by
     # the time its turn comes. None while the first turn of a new one still runs: which
@@ -855,10 +903,11 @@ def new_job(payload: dict) -> dict:
 
     command = payload.get("command")
     # Typed as a prompt it means the same, and not every CLI takes it as one.
-    if command is None and prompt == "/compact" and "compact" in agent.COMMANDS:
+    if command is None and prompt == "/compact":
         command = "compact"
     if command is not None and command not in agent.COMMANDS:
-        raise ApiError(400, f"command must be one of {', '.join(agent.COMMANDS)}")
+        known = ", ".join(agent.COMMANDS) or "none"
+        raise ApiError(400, f"{agent.NAME} has no command {command!r}; it has {known}")
 
     # What to call the conversation this turn creates, applied as soon as the CLI says
     # which conversation that is. Every conversation a skill opens is otherwise listed
@@ -957,6 +1006,7 @@ def new_job(payload: dict) -> dict:
 
 
 def start_job(job_id: str) -> dict:
+    agent_named(agent_of(read_job(job_id)))
     if GUARD_LIMITS:
         usage = usage_for_start(agent_of(read_job(job_id)))
         worst = usage.get("worst") if usage.get("available") else None
@@ -1528,9 +1578,9 @@ def hold_for_limits(job_id: str) -> dict | None:
 
 def limit_watch_once() -> float:
     """One look at the allowance, and how long to wait before the next one."""
-    for agent in AGENTS.values():
+    for name in enabled_agents():
         try:
-            agent.keep_the_sign_in_warm()
+            AGENTS[name].keep_the_sign_in_warm()
         except Exception as exc:  # noqa: BLE001 - the watcher must outlive any one renewal
             print(f"[api] keeping the sign-in: {type(exc).__name__}: {exc}", flush=True)
     running = turns_running()
@@ -1791,6 +1841,8 @@ def renew_usage(agent: str) -> dict:
     windows = [{"kind": kind, **window} for kind, window in read.items() if window]
     if not windows:
         answer["reason"] = found.get("reason") or "no windows reported"
+        if found.get("code"):
+            answer["code"] = found["code"]
         if found.get("wait"):
             USAGE_BACKOFF[agent] = time.monotonic() + found["wait"]
             answer["retry_at"] = (datetime.now(UTC) + timedelta(seconds=found["wait"])).isoformat()
@@ -1963,16 +2015,84 @@ def auto_update_pass(agent: str) -> str:
         return "failed"
 
 
+# Set for an agent that has just been switched on, whose loop may be asleep for a day.
+SWITCHED_ON = {name: threading.Event() for name in AGENTS}
+
+
 def auto_update_loop(agent: str) -> None:
     """Check at start, then once a day. A busy CLI defers it to the next pass.
 
-    One loop for each agent, so that on the first start both download at once. An install
-    that failed is tried again soon: until it works there is no agent.
+    One loop for each agent, so that several download at once. An install that failed is tried
+    again soon: until it works there is no agent.
     """
     while True:
-        auto_update_pass(agent)
-        missing = AGENTS[agent].installed_version() is None
-        time.sleep(INSTALL_RETRY_SEC if missing else CHECK_INTERVAL_SEC)
+        SWITCHED_ON[agent].clear()
+        missing = False
+        if agent in enabled_agents():
+            auto_update_pass(agent)
+            missing = AGENTS[agent].installed_version() is None
+        SWITCHED_ON[agent].wait(INSTALL_RETRY_SEC if missing else CHECK_INTERVAL_SEC)
+
+
+def list_agents() -> dict:
+    """Every agent there is to choose from, and how far each one that is on has got."""
+    enabled = enabled_agents()
+    listed = []
+    for name, agent in AGENTS.items():
+        on = name in enabled
+        version = agent.installed_version() if on else None
+        update = read_update_state(name) if on else {}
+        listed.append(
+            {
+                "id": name,
+                "name": agent.NAME,
+                "about": agent.ABOUT,
+                "enabled": on,
+                "version": version,
+                "logged_in": bool(version) and agent.signed_in(),
+                "updating": update.get("status") == "running",
+                "error": None if version else update.get("error"),
+            }
+        )
+    return {"agents": listed, "chosen": bool(read_json(AGENTS_PATH, {}).get("chosen"))}
+
+
+def choose_agents(wanted) -> dict:
+    """Switch agents on and off. One that goes off keeps its files, sign-in and conversations."""
+    if not isinstance(wanted, list) or not wanted or any(name not in AGENTS for name in wanted):
+        raise ApiError(400, f"'enabled' must name at least one of {', '.join(AGENTS)}")
+    with AGENTS_LOCK:
+        before = enabled_agents()
+        for name in before:
+            if name not in wanted and has_work(name):
+                raise ApiError(409, f"{AGENTS[name].NAME} is working; stop it first or wait")
+        write_json(AGENTS_PATH, {"enabled": wanted, "chosen": True})
+    for name in enabled_agents():
+        if name in before:
+            continue
+        share_skills(before, name)
+        # Begun here and not by the loop, so that whoever asks next sees it under way.
+        if AGENTS[name].installed_version(force=True) is None:
+            with contextlib.suppress(ApiError):
+                start_update(name, AGENTS[name].UPDATE_CHANNEL)
+        SWITCHED_ON[name].set()
+    print(f"[api] agents switched on: {', '.join(enabled_agents())}", flush=True)
+    return list_agents()
+
+
+def has_work(agent: str) -> bool:
+    unfinished = {"queued", "running"}
+    return any(job["status"] in unfinished and agent_of(job) == agent for job in list_jobs())
+
+
+def share_skills(owners: list[str], agent: str) -> None:
+    """Give an agent the skills the others all have: one of them alone was given its own."""
+    names = set.intersection(*({p.name for p in folders_of(owner)} for owner in owners))
+    for name in sorted(names - {p.name for p in folders_of(agent)}):
+        try:
+            install_skill(archive_skill(owners[0], name), name, [agent])
+        except (ApiError, OSError) as exc:
+            print(f"[api] skill {name} was not copied to {agent}: {exc}", flush=True)
 
 
 def skill_folders(agent: str) -> list[Path]:
@@ -1982,10 +2102,10 @@ def skill_folders(agent: str) -> list[Path]:
     return [p for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith(".")]
 
 
-def count_skills(agent: str) -> int:
-    """Cheap: /health used to walk every file of every skill to produce this."""
+def folders_of(agent: str) -> list[Path]:
+    """Cheap: /health used to walk every file of every skill to count them."""
     with AGENTS[agent].ACCOUNT.acting():
-        return len(skill_folders(agent))
+        return skill_folders(agent)
 
 
 def frontmatter_field(skill_md: Path, field: str) -> str | None:
@@ -2077,7 +2197,7 @@ MCP_LOCK = threading.Lock()
 
 
 def install_skill(archive: bytes, name: str | None, agents: list[str]) -> dict:
-    """Give each of these agents its own copy: neither can open the other's folder."""
+    """Give each of these agents its own copy: none can open another's folder."""
     installed: dict = {}
     for agent in agents:
         with SKILLS_LOCK, AGENTS[agent].ACCOUNT.acting():
@@ -2288,13 +2408,19 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method: str, parts: list, query: dict):
         # Which agent a question about settings, limits, updates and the like is about.
         asked = (query.get("agent") or [None])[0]
-        name = agent_named(asked or DEFAULT_AGENT)
+        name = agent_named(asked or default_agent())
         agent = AGENTS[name]
-        # A skill is for both unless one is named.
+        # A skill is for all unless one is named, also for those that are off now.
         everyone = [name] if asked else list(AGENTS)
 
         if parts == ["health"] and method == "GET":
             return self._send(200, self._health(name))
+
+        if parts == ["agents"]:
+            if method == "GET":
+                return self._send(200, list_agents())
+            if method == "PUT":
+                return self._send(200, choose_agents(self._json_body().get("enabled")))
 
         if parts == ["version"] and method == "GET":
             return self._send(200, self._version(name, refresh="refresh" in query))
@@ -2642,8 +2768,10 @@ class Handler(BaseHTTPRequestHandler):
             "agent": name,
             "agent_name": agent.NAME,
             "hints": agent.HINTS,
-            "agents": [{"id": key, "name": each.NAME} for key, each in AGENTS.items()],
-            "default_agent": DEFAULT_AGENT,
+            "agents": [{"id": key, "name": AGENTS[key].NAME} for key in enabled_agents()],
+            # False until somebody has said which agents they want: the console asks then.
+            "agents_chosen": bool(read_json(AGENTS_PATH, {}).get("chosen")),
+            "default_agent": default_agent(),
             "version": installed,
             "available_version": available,
             "update_available": is_newer(available, installed),
@@ -2655,14 +2783,14 @@ class Handler(BaseHTTPRequestHandler):
             "updating": update.get("status") == "running",
             "update": update,
             "logged_in": agent.signed_in(),
-            "skills": count_skills(name),
+            "skills": len(folders_of(name)),
             "queued": len(PENDING),
             "job_running": bool(turns_running()),
             "job_paused": any(is_paused(job_id) for job_id in turns_running()),
             "jobs_running": len(turns_running()),
             "max_parallel": MAX_PARALLEL,
             "default_model": agent.DEFAULT_MODEL,
-            "default_effort": agent.DEFAULT_EFFORT or "medium",
+            "default_effort": agent.DEFAULT_EFFORT or ("medium" if agent.EFFORTS else None),
             # Normalised, so a stored `default` from an older config still matches
             # an entry in the list below. A selector whose value is absent from its
             # options silently shows the first one instead.
@@ -2674,6 +2802,8 @@ class Handler(BaseHTTPRequestHandler):
             "models": agent.models(),
             "efforts": list(agent.EFFORTS),
             "permission_modes": list(agent.PERMISSION_MODES),
+            "commands": list(agent.COMMANDS),
+            "has_settings": agent.SETTINGS_PATH is not None,
             "timeout_minutes": TIMEOUT_SEC // 60,
             "token_required": ON_THE_NETWORK,
         }
@@ -2726,6 +2856,7 @@ def prepare() -> None:
     for folder in (RECORDS_DIR, JOBS_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     JOBS_DIR.chmod(0o711)
+    first_agents()
     for agent in AGENTS.values():
         agent.ACCOUNT.prepare()
         agent.prepare()
@@ -2746,7 +2877,7 @@ def main() -> None:
     threading.Thread(target=limit_watch, daemon=True).start()
     threading.Thread(target=forget_old_sessions_loop, daemon=True).start()
     if ready.LIMIT:
-        may_start = lambda name: not CLI_LOCKS[name].locked()  # noqa: E731
+        may_start = lambda name: name in enabled_agents() and not CLI_LOCKS[name].locked()  # noqa: E731
         threading.Thread(target=ready.loop, args=(may_start,), daemon=True).start()
 
     # Without a token there is nothing to authenticate with, so the API is kept

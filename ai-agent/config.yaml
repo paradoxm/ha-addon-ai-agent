@@ -1,10 +1,10 @@
 ---
 name: AI Agent
-version: "1.8.0"
+version: "2.0.0"
 slug: ai_agent
 description: >-
-  Claude Code and Google Antigravity side by side, with one console for talking to
-  either, your own skills, and an HTTP API for prompts and jobs.
+  Claude Code, Antigravity, Codex, Qwen Code, Kimi Code and DeepSeek side by side: one
+  console for talking to any of them, your own skills, and an HTTP API for prompts and jobs.
 url: https://github.com/paradoxm/ha-addon-ai-agent/tree/main/ai-agent
 arch:
   - aarch64
@@ -28,75 +28,115 @@ panel_title: AI Agent
 backup_exclude:
   - home-claude/.local
   - home-antigravity/.local
+  - home-codex/.local
+  - home-qwen/.local
+  - home-kimi/.local
+  - home-deepseek/.local
 ports:
   7682/tcp: null
 ports_description:
   7682/tcp: HTTP API for other add-ons. Asks for the api_token from the configuration.
 options:
-  default_agent: antigravity
-  claude_model: default
-  claude_effort: medium
-  claude_permission_mode: manual
-  antigravity_model: gemini-helium
-  antigravity_effort: low
-  antigravity_permission_mode: accept-edits
-  antigravity_allow_commands: false
-  timeout_minutes: 90
-  max_parallel: 5
-  ready_processes: 3
-  synced_plugins: false
-  session_threshold: 90
-  week_threshold: 90
-  guard_limits: true
-  usage_check_seconds: 180
+  default_agent: claude
   auto_update: true
-  update_channel: latest
+  claude:
+    claude_model: default
+    claude_effort: medium
+    claude_permission_mode: manual
+    synced_plugins: false
+    update_channel: latest
+  antigravity:
+    antigravity_model: gemini-helium
+    antigravity_effort: low
+    antigravity_permission_mode: accept-edits
+    antigravity_allow_commands: false
+  codex:
+    codex_model: default
+    codex_effort: medium
+    codex_permission_mode: danger-full-access
+  qwen:
+    qwen_model: default
+    qwen_permission_mode: auto-edit
+  kimi:
+    kimi_model: default
+  deepseek:
+    deepseek_model: default
+    deepseek_effort: medium
+    deepseek_permission_mode: manual
+  limits:
+    session_threshold: 90
+    week_threshold: 90
+    guard_limits: true
+    usage_check_seconds: 180
+  work:
+    timeout_minutes: 90
+    max_parallel: 5
+    ready_processes: 3
 schema:
+  # In sections, which is how Home Assistant shows them. The program knows no sections: names are
+  # unique across all of them, and move_options.py brings over what was saved before there were any.
   # First, as the one value somebody comes here to copy. Made at a start that finds none.
   # No default in `options` on purpose: giving an optional value a default makes
   # it required again.
   api_token: password?
   # Who answers a request that names no agent.
-  default_agent: list(antigravity|claude)
-  # default is not a model but the absence of one: no --model, so the CLI picks the
-  # model it recommends now. The rest are aliases rather than pinned ids, each
-  # tracking the newest model of its tier. A job may still send a full model name.
-  claude_model: list(default|opus|sonnet|haiku|fable)
-  # What `claude --effort` documents. medium is the CLI's own default.
-  claude_effort: list(low|medium|high|xhigh|max)
-  # bypassPermissions is deliberately not offered: it removes every check, and
-  # this container holds the account credentials.
-  claude_permission_mode: list(manual|plan|acceptEdits|auto|dontAsk)
-  # Free text: which models there are is the account's to say, and `agy models` lists them.
-  antigravity_model: str
-  antigravity_effort: list(low|medium|high|xhigh|max)
-  antigravity_permission_mode: list(default|accept-edits|plan)
-  antigravity_allow_commands: bool?
-  timeout_minutes: int(5,720)
-  # Turns of different conversations run side by side, up to this many; one conversation
-  # still takes its turns in order. Each turn is a CLI process of a few hundred megabytes.
-  max_parallel: int(1,10)?
-  # CLI processes started before anybody asks, for the agent that is slow to load. Each is a
-  # few hundred megabytes. 0 keeps none.
-  ready_processes: int(0,6)?
-  # Claude Code only. Plugins claude.ai syncs to the account. Off: each one nobody has switched on by hand is
-  # written into settings.json as disabled, before every turn.
-  synced_plugins: bool?
-  # How full each window of the plan's allowance may get before work stops. Two figures
-  # because they are not the same question: the five-hour window refills while the day goes
-  # on, the week is what a fortnight of work has to fit inside. Reported by GET /usage on
-  # each window and summed up in `enough`.
-  # Optional, all of them, and the code has the same defaults: an add-on that has been
-  # running a while keeps the options it was saved with, and a new *required* option that
-  # nobody's file has yet makes the configuration page refuse to save at all — including
-  # the change that would have added it.
-  session_threshold: int(10,100)?
-  week_threshold: int(10,100)?
-  guard_limits: bool?
-  # How often the account's allowance may be read at all. One number honoured by
-  # everything: the answer is cached for this long, the watcher's closest look is never
-  # closer than this, and the console asks no more often than this.
-  usage_check_seconds: int(30,3600)?
+  default_agent: list(claude|antigravity|codex|qwen|kimi|deepseek)
   auto_update: bool
-  # Claude Code only: Antigravity has a single channel.
-  update_channel: list(latest|stable)
+  claude:
+    # default is not a model but the absence of one: no --model, so the CLI picks the
+    # model it recommends now. The rest are aliases rather than pinned ids, each
+    # tracking the newest model of its tier. A job may still send a full model name.
+    claude_model: list(default|opus|sonnet|haiku|fable)
+    # What `claude --effort` documents. medium is the CLI's own default.
+    claude_effort: list(low|medium|high|xhigh|max)
+    # bypassPermissions is deliberately not offered: it removes every check, and
+    # this container holds the account credentials.
+    claude_permission_mode: list(manual|plan|acceptEdits|auto|dontAsk)
+    # Plugins claude.ai syncs to the account. Off: each one nobody has switched on by hand is
+    # written into settings.json as disabled, before every turn.
+    synced_plugins: bool?
+    update_channel: list(latest|stable)
+  antigravity:
+    # Free text: which models there are is the account's to say, and `agy models` lists them.
+    antigravity_model: str
+    antigravity_effort: list(low|medium|high|xhigh|max)
+    antigravity_permission_mode: list(default|accept-edits|plan)
+    antigravity_allow_commands: bool?
+  codex:
+    # Free text: which models there are is the account's to say.
+    codex_model: str
+    codex_effort: list(low|medium|high|xhigh|max)
+    codex_permission_mode: list(danger-full-access|read-only)
+  qwen:
+    qwen_model: str
+    qwen_permission_mode: list(auto-edit|default|plan)
+  kimi:
+    kimi_model: str
+  deepseek:
+    deepseek_model: list(default|deepseek-flash|deepseek-v4-pro)
+    deepseek_effort: list(low|medium|high|xhigh|max)
+    deepseek_permission_mode: list(manual|plan|acceptEdits|dontAsk)
+  limits:
+    # How full each window of the plan's allowance may get before work stops. Two figures
+    # because they are not the same question: the five-hour window refills while the day goes
+    # on, the week is what a fortnight of work has to fit inside. Reported by GET /usage on
+    # each window and summed up in `enough`.
+    # Optional, all of them, and the code has the same defaults: an add-on that has been
+    # running a while keeps the options it was saved with, and a new *required* option that
+    # nobody's file has yet makes the configuration page refuse to save at all — including
+    # the change that would have added it.
+    session_threshold: int(10,100)?
+    week_threshold: int(10,100)?
+    guard_limits: bool?
+    # How often the account's allowance may be read at all. One number honoured by
+    # everything: the answer is cached for this long, the watcher's closest look is never
+    # closer than this, and the console asks no more often than this.
+    usage_check_seconds: int(30,3600)?
+  work:
+    timeout_minutes: int(5,720)
+    # Turns of different conversations run side by side, up to this many; one conversation
+    # still takes its turns in order. Each turn is a CLI process of a few hundred megabytes.
+    max_parallel: int(1,10)?
+    # CLI processes started before anybody asks, for the agent that is slow to load. Each is a
+    # few hundred megabytes. 0 keeps none.
+    ready_processes: int(0,6)?

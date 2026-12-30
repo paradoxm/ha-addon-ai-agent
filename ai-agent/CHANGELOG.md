@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.0.0
+
+- **Four more agents: Codex, Qwen Code, Kimi Code and DeepSeek.** DeepSeek's models are run by a
+  copy of Claude Code that knows nothing of your Claude account.
+- **You choose which agents to have**, in *Settings → Agents*. One you tick is downloaded at once,
+  without a restart. A new add-on begins with Claude Code and asks about the others; one that is
+  already installed keeps Claude Code and Antigravity.
+- **A Sign in button** wherever somebody still has to sign in. It opens the terminal with the
+  command already running.
+- **The configuration page is in sections**, one for each agent. What you had set is moved there at
+  the first start.
+- Fixed: the default agent of a new add-on is Claude Code, the one it is installed with.
+
+For programs that use the API:
+
+- `GET /agents` and `PUT /agents` list the agents and switch them on and off.
+- A request for an agent that is off is refused with `409` and the code `agent_off`. `agents` in
+  `GET /health` names only those that are on. `default_effort` is `null` for an agent without efforts.
+- `GET /settings` answers `404` for an agent that has no settings file, and `POST /chat/compact`
+  `400` for one that has no such command.
+
 ## 1.8.0
 
 - The console and the add-on's configuration page are in Russian when Home Assistant is. The

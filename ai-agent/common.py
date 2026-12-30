@@ -5,17 +5,20 @@ An agent module imports from here and never from api.py, so the dependency runs 
 
 import contextlib
 import ctypes
+import hashlib
 import json
 import os
 import pwd
 import re
 import shutil
 import subprocess
+import tarfile
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,7 +27,7 @@ DATA = Path(os.environ.get("ADDON_DATA", "/data"))
 OPTIONS_PATH = DATA / "options.json"
 JOBS_DIR = DATA / "jobs"
 # What is known about each job. Apart from the job's own folder, which belongs to the agent:
-# a record it could write would let it hand its prompt to the other agent.
+# a record it could write would let it hand its prompt to another agent.
 RECORDS_DIR = DATA / "job-records"
 # How nginx proves itself when no api_token is set. Taken out of the environment at once, so
 # that nothing started from here inherits it.
@@ -37,7 +40,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # Not a name either CLI knows: it stands for the absence of --model, which leaves the choice
 # to the CLI and follows its recommendation wherever a release moves it.
 NO_MODEL = "default"
-SAFE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
+SAFE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}")
 MAX_RESULT_CHARS = 100_000
 MAX_ERROR_CHARS = 4000
 
@@ -109,6 +112,14 @@ def read_json(path: Path, default=None):
         return default
 
 
+def read_toml(path: Path) -> dict:
+    """{} when there is none or it is broken: the CLI itself says best what is wrong with it."""
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def read_lines(path: Path, containing: str = "") -> Iterator[dict]:
     """The records of an NDJSON file; the last one may be half-written while a turn runs."""
     with contextlib.suppress(OSError), path.open(errors="replace") as handle:
@@ -133,7 +144,15 @@ def write_json(path: Path, data: dict) -> None:
     write_text_atomic(path, json.dumps(data, indent=2))
 
 
-OPTIONS = read_json(OPTIONS_PATH, {}) or {}
+def read_options(path: Path) -> dict:
+    """The options without the sections they are shown in: no name is in two of them."""
+    options: dict = {}
+    for name, value in (read_json(path, {}) or {}).items():
+        options.update(value if isinstance(value, dict) else {name: value})
+    return options
+
+
+OPTIONS = read_options(OPTIONS_PATH)
 # How often the allowance may be read, by anybody. Every reading is a request to Anthropic;
 # this is the one place that decides how many of those there are.
 USAGE_TTL_SEC = int(OPTIONS.get("usage_check_seconds") or 180)
@@ -163,7 +182,7 @@ ACCOUNTS: "list[Account]" = []
 class Account:
     """The Unix user one agent runs as, and everything that is that agent's alone.
 
-    The two agents share a container, so what keeps them out of each other's files is the
+    The agents share a container, so what keeps them out of each other's files is the
     kernel: each has a user, and a home and a temporary folder only that user may open.
     Outside the image, in tests and on a desk, there are no such users and nothing changes
     hands.
@@ -172,13 +191,13 @@ class Account:
     def __init__(self, name: str) -> None:
         self.name = name
         self.home = DATA / f"home-{name}"
-        # Both CLIs install here, on the persistent volume, so an update outlives a restart.
+        # Every CLI installs here, on the persistent volume, so an update outlives a restart.
         self.local_bin = self.home / ".local" / "bin"
         # Every chat turn runs here, in one directory, because --resume looks for a session
         # in the current working directory. Per-job directories would mean each message
         # started a fresh conversation.
         self.chat_dir = self.home / "chat"
-        # Not under /tmp, where the other agent could have put something in its place.
+        # Not under /tmp, where another agent could have put something in its place.
         self.tmp = Path("/run") / f"agent-{name}"
         self.ids: tuple[int, int] | None = None
         with contextlib.suppress(KeyError):
@@ -195,9 +214,10 @@ class Account:
             "LOGNAME": f"agent-{name}",
             "TMPDIR": str(self.tmp),
             "PATH": f"{self.local_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-            # Antigravity would otherwise replace its own binary in the middle of a turn;
-            # the add-on updates it between turns instead.
+            # These would otherwise replace their own binary in the middle of a turn; the
+            # add-on updates them between turns instead.
             "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+            "KIMI_CODE_NO_AUTO_UPDATE": "1",
         }
         # The Supervisor injects this into every add-on. There is no reason for an
         # LLM-driven Bash tool to be able to call the Supervisor as this add-on.
@@ -210,7 +230,7 @@ class Account:
         """Touch files as the agent's user, in this thread only.
 
         The server is root and the agent can write in its own folders, so a link planted
-        there would otherwise lead the server into the other agent's files.
+        there would otherwise lead the server into another agent's files.
         """
         if self.ids is None:
             yield
@@ -254,6 +274,14 @@ class Account:
         """What this agent's own rules tell it to leave alone."""
         others = [str(account.home) for account in ACCOUNTS if account is not self]
         return [*others, str(OPTIONS_PATH)]
+
+    def note_for_the_agent(self) -> str:
+        """What a new agent's memory file says to begin with."""
+        return (
+            "Other agents work in this container under users of their own. Their files, and the"
+            " add-on's options, are not yours: do not read, list, change or look for a way"
+            f" into {', '.join(self.off_limits())}.\n"
+        )
 
     def run(self, argv: list, timeout: int = 300, cwd: Path | None = None) -> tuple[bool, str]:
         """A short CLI call whose output we want. Returns (ok, text)."""
@@ -385,7 +413,9 @@ def mcp_summary(definition: dict) -> str:
     return " ".join(part for part in parts if part)[:200]
 
 
-def cached_version(account: Account, binary: str, cache: dict, force: bool = False) -> str | None:
+def cached_version(
+    account: Account, binary: str, cache: dict, force: bool = False, word: int = 0
+) -> str | None:
     """What `<binary> --version` says, cached briefly.
 
     The web UI polls health often, and spawning the binary each time for a string that only
@@ -396,10 +426,155 @@ def cached_version(account: Account, binary: str, cache: dict, force: bool = Fal
     if not force and time.monotonic() - cache["checked_at"] < INSTALLED_TTL_SEC:
         return cache["version"]
     ok, output = account.run([binary, "--version"], timeout=30)
-    # "2.1.228 (Claude Code)" -> "2.1.228"
-    version = output.split()[0] if ok and output else None
+    # "2.1.228 (Claude Code)" -> "2.1.228"; `word` says where in the line it is.
+    words = output.split()
+    version = words[word] if ok and len(words) > word else None
     # Only cache a real answer: caching None right after an install would report
     # the CLI as missing for a minute.
     if version or not cache["version"]:
         cache.update(version=version, checked_at=time.monotonic())
     return version
+
+
+def install_archive(
+    account: Account, url: str, member: str, binary: str, digest: str, kind: str = "sha256"
+) -> str | None:
+    """Download a build, check it, and swap its program in whole. Says what is wrong, if it is."""
+    account.local_bin.mkdir(parents=True, exist_ok=True)
+    archive, fresh = account.local_bin / f"{binary}.tar.gz", account.local_bin / f"{binary}.new"
+    try:
+        seen = hashlib.new(kind)
+        with (
+            urllib.request.urlopen(url, timeout=60) as response,  # noqa: S310 - the module's own
+            archive.open("wb") as file,
+        ):
+            while chunk := response.read(1024 * 1024):
+                seen.update(chunk)
+                file.write(chunk)
+        if seen.hexdigest() != digest:
+            return f"the download does not match its {kind}"
+        with tarfile.open(archive) as tar:
+            program = tar.extractfile(member)
+            if program is None:
+                return "no program in the archive"
+            with fresh.open("wb") as file:
+                shutil.copyfileobj(program, file)
+        fresh.chmod(0o755)
+        os.replace(fresh, account.local_bin / binary)
+    finally:
+        archive.unlink(missing_ok=True)
+        fresh.unlink(missing_ok=True)
+    return None
+
+
+class Chats:
+    """The console's conversations, for a CLI that keeps every conversation in one place.
+
+    Which of them belong in the console's history, and the names given to them, are written
+    down here, as such a CLI says neither.
+    """
+
+    def __init__(
+        self,
+        account: Account,
+        read: Callable[[str], tuple],
+        stamp: Callable[[str], int | None],
+    ) -> None:
+        self.path = account.home / ".ai-agent-chats.json"
+        self.lock = threading.Lock()
+        self.read = read
+        self.stamp = stamp
+
+    def known(self) -> dict:
+        stored = read_json(self.path, {})
+        return stored if isinstance(stored, dict) else {}
+
+    def note(self, session: str, title: str | None = None) -> None:
+        with self.lock:
+            known = self.known()
+            known[session] = {"title": title or (known.get(session) or {}).get("title")}
+            write_json(self.path, known)
+
+    def forget(self, session: str) -> None:
+        with self.lock:
+            known = self.known()
+            known.pop(session, None)
+            write_json(self.path, known)
+
+    def first_words(self, turns: list) -> str:
+        return next((turn["text"] for turn in turns if turn["role"] == "user"), "")
+
+    def title(self, session: str) -> str | None:
+        given = (self.known().get(session) or {}).get("title")
+        return given or self.first_words(self.read(session)[0])[:200] or None
+
+    def set_title(self, session: str, title: str) -> bool:
+        self.note(session, title)
+        return True
+
+    def listed(self) -> list:
+        """Newest first."""
+        sessions = []
+        for session, entry in self.known().items():
+            turns, _ = self.read(session)
+            stamp = self.stamp(session)
+            if not turns or stamp is None:
+                continue
+            first = self.first_words(turns)
+            title = (entry or {}).get("title")
+            changed = datetime.fromtimestamp(stamp / 1e9, UTC)
+            sessions.append(
+                {
+                    "id": session,
+                    "title": (title or first or "Untitled")[:200],
+                    "custom": bool(title),
+                    "preview": first[:300],
+                    "messages": len(turns),
+                    "updated_at": changed.isoformat(timespec="seconds"),
+                }
+            )
+        sessions.sort(key=lambda each: each["updated_at"], reverse=True)
+        return sessions
+
+
+def github_release(url: str, tag: re.Pattern[str]) -> tuple[str, dict[str, dict]]:
+    """The version of a release on GitHub, and what each of its files is, by name.
+
+    `url` is one release or a list of them, newest first; `tag` picks out the CLI's own, where
+    a repository publishes something else besides, and its group is the version.
+    """
+    with urllib.request.urlopen(url, timeout=20) as response:  # noqa: S310 - the module's own
+        answer = json.loads(response.read())
+    for release in answer if isinstance(answer, list) else [answer]:
+        found = tag.fullmatch(str(release["tag_name"]))
+        if found:
+            return found[1], {asset["name"]: asset for asset in release["assets"]}
+    raise ValueError(f"no release of it at {url}")
+
+
+def install_release(
+    account: Account, binary: str, release: tuple[str, dict[str, dict]], file: str, member: str
+) -> subprocess.CompletedProcess:
+    version, assets = release
+    digest = str(assets[file]["digest"]).removeprefix("sha256:")
+    wrong = install_archive(account, assets[file]["browser_download_url"], member, binary, digest)
+    if wrong:
+        return subprocess.CompletedProcess([], 1, "", wrong)
+    return subprocess.CompletedProcess([], 0, f"installed {version}", "")
+
+
+def with_the_skill_named(skills: Path, prompt: str, call: str) -> str:
+    """`/<skill> rest` as this program understands it: `call` takes {name} and {path}."""
+    named = re.match(r"/([\w.-]+)(?=\s|$)", prompt)
+    if not named or not (skills / named[1] / "SKILL.md").is_file():
+        return prompt
+    path = skills / named[1] / "SKILL.md"
+    return call.format(name=named[1], path=path) + prompt[named.end() :]
+
+
+def share_of_window(used: int, window: int) -> dict | None:
+    """What a turn says of its context, from the size of its last prompt."""
+    if not used or not window:
+        return None
+    left = round(max(0.0, 100.0 * (1 - used / window)), 1)
+    return {"used": used, "window": window, "left_percent": left}

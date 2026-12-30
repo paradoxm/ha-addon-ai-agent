@@ -1,21 +1,31 @@
 # AI Agent
 
-Runs two command-line agents inside Home Assistant, **Claude Code** and **Google
-Antigravity**, with one console for talking to either, a terminal, and an HTTP API for
-sending prompts and collecting the results.
+Runs command-line agents inside Home Assistant, with one console for talking to any of them, a
+terminal, and an HTTP API for sending prompts and collecting the results:
 
-Both are always installed and work at the same time. Each has its own sign-in, its own
-conversations, its own allowance and its own updates, and runs as its own Unix user: neither
-can open the other's files. See [Security](#security).
+| Agent | Whose | What it needs |
+| --- | --- | --- |
+| **Claude Code** | Anthropic | a Claude Pro, Max, Team or Enterprise plan |
+| **Antigravity** | Google | a Google account |
+| **Codex** | OpenAI | a ChatGPT plan or an API key |
+| **Qwen Code** | Alibaba | a Qwen plan, or an API key of any service that speaks OpenAI's protocol |
+| **Kimi Code** | Moonshot AI | a Kimi account with a plan |
+| **DeepSeek** | DeepSeek | an API key, paid by use |
+
+DeepSeek has no program of its own: its models are run by Claude Code, a second copy of it that
+is pointed at DeepSeek and knows nothing of your Claude account.
+
+You choose which of them to have. Those that are on work at the same time. Each has its own
+sign-in, its own conversations, its own allowance and its own updates, and runs as its own Unix
+user: none can open another's files. See [Security](#security).
 
 Everything lives in the add-on's own `/data` volume. No Home Assistant folder is
 mapped, and nothing else needs filesystem access.
 
 ## Hardware requirements
 
-**Check this before installing.** Antigravity runs on any x86-64 or ARM64 machine.
-Claude Code ships as a native binary that
-requires the **AVX** instruction set. Without it the binary is killed the moment
+**Check this before installing.** Claude Code, and DeepSeek with it, ships as a native binary that
+requires the **AVX** instruction set; the others run on any x86-64 or ARM64 machine. Without it the binary is killed the moment
 it starts, and [Anthropic documents no
 workaround](https://code.claude.com/docs/en/troubleshoot-install#illegal-instruction).
 
@@ -31,8 +41,8 @@ subagents, so a 2 GB box will not do.
 ### What lacking AVX looks like
 
 Running `claude` prints `Illegal instruction (core dumped)`, and the add-on log says at
-start: `This CPU reports no AVX support, so Claude Code cannot run here.` Through the job
-API the same failure appears as `"exit_code": -4`. Antigravity keeps working.
+start: `This CPU reports no AVX support, so Claude Code and DeepSeek cannot run
+here.` Through the job API the same failure appears as `"exit_code": -4`. The others keep working.
 
 ### Which processors are affected
 
@@ -60,65 +70,78 @@ not depend on the Supervisor, and needs only a `/data` volume holding an
    `https://github.com/paradoxm/ha-addon-ai-agent`.
 2. Install *AI Agent*. The image is built on the Home Assistant machine, so the first
    install takes a few minutes.
-3. Start it and open **Web UI**. At first start the add-on downloads both agents into
-   `/data`, a few hundred megabytes; until that is done the version reads *not installed*.
-4. Sign in to the agents you want, as below. Either works without the other.
+3. Start it and open **Web UI**. The console asks which agents you want: tick them, and each is
+   downloaded into `/data`, a hundred megabytes or a few. Claude Code is ticked to begin with.
+4. Press **Sign in** beside each one, as below.
 
-### Signing in to Claude Code
+**Settings → Agents** is the same list, for any time later; *Add an agent…* at the end of the
+choice at the top of the page leads there. Nothing has to be restarted. One that is switched off
+takes no requests and is not updated, and keeps its sign-in, settings and conversations. It
+cannot be switched off in the middle of a turn.
 
-Choose Claude Code at the top of the page, open **Terminal**, run `claude`, choose your account, open the link it prints on any
-machine, and paste the code back. `claude auth status` says whose account it is, and
-`claude auth logout` signs out. Requires a Pro, Max, Team or Enterprise plan.
+An add-on installed before there was a choice keeps Claude Code and Antigravity on.
 
-### Signing in to Antigravity
+### Signing in
 
-Choose Antigravity at the top of the page, open **Terminal**, run `agy login --no-browser`, open the link it prints on any machine,
-sign in with Google, and paste the code back. `agy login --status` says whether it is
-signed in.
+**Sign in** is shown wherever somebody still has to: at the top of the page and in
+**Settings → Agents**. It opens the agent's terminal with the command already running, and what
+is left is to follow what it says. The same by hand, in **Terminal**:
+
+| Agent | Command | What it asks for |
+| --- | --- | --- |
+| Claude Code | `claude auth login` | open the link on any machine, paste the code back |
+| Antigravity | `agy login --no-browser` | open the link on any machine, paste the code back |
+| Codex | `codex login --device-auth` | open the link, type in the code it shows |
+| Qwen Code | `qwen -i /auth` | choose a service in its menu, then its key or link |
+| Kimi Code | `kimi login` | open the link and confirm |
+| DeepSeek | `deepseek-login` | paste an API key from platform.deepseek.com; it is tried at once |
 
 ### Staying signed in
 
 A sign-in is needed once: it is kept in `/data`, so it outlives restarts and updates and
-goes into the backups. The add-on keeps both alive while nobody uses them. For Claude Code
+goes into the backups. The add-on keeps two of them alive while nobody uses them. For Claude Code
 it renews the token itself before it can expire; for Antigravity it runs a request that
 spends no allowance (`agy models`) every three hours, and `agy` renews its own token. The
-add-on never reads that token: it only ever runs Google's own unmodified program.
+add-on never reads that token: it only ever runs Google's own unmodified program. The others
+renew theirs when they are used.
 
 ## The console
 
 The name at the top is the choice of agent. Changing it changes the whole page: the
 conversation, the models, efforts and modes on offer, the limits, the settings and the
-versions. The add-on remembers the choice. A turn the other agent is in the middle of
+versions. The add-on remembers the choice. A turn another agent is in the middle of
 carries on, and is there when you switch back.
 
 It is not a separate chat bolted on the side: every message is a headless CLI run against
 the agent's own sessions, so a conversation started here continues in the terminal with
-`claude --resume <id>` or `agy --conversation <id>`.
+`claude --resume <id>`, `agy --conversation <id>`, `codex resume <id>`, `qwen --resume <id>` or
+`kimi -S session_<id>`.
 
 - **Enter** sends, **Shift+Enter** starts a new line.
 - The reply streams in as it is written. **Cancel** on the in-flight reply stops it,
   which is what `Esc` does in the terminal.
 - Sending while Claude Code is still answering adds the message to that answer: it is read
-  after the tool call under way, and until then it is listed under the composer. For
-  Antigravity, after `/compact`, or with another model, effort or permission mode chosen,
-  the message is **queued** as a turn of its own. Queued messages
+  after the tool call under way, and until then it is listed under the composer. DeepSeek does
+  the same. For the other agents, after `/compact`, or with another model, effort or permission
+  mode chosen, the message is **queued** as a turn of its own. Queued messages
   are listed under the composer in the order they will run, and each belongs to the
   conversation it was written in, whichever one is open by the time its turn comes.
   Only a message sent before a new conversation has answered for the first time joins
   whatever is open when it starts.
 - **Model**, **effort** and **permission mode** sit in the conversation's header.
-  They default to the add-on's options and apply to the next message only.
+  They default to the add-on's options and apply to the next message only. Qwen Code and Kimi
+  Code have no effort to choose.
 - **New chat** starts a fresh conversation — the equivalent of `/clear`, which has
   no headless form: a conversation with nothing to resume simply is a new one.
 - The **magnifier** opens the conversation list with a filter box. Opening one is
   `/resume`. A conversation can be renamed there, or by clicking the name in the
-  header. Claude Code keeps the name in its own transcript; for Antigravity the add-on
-  keeps it. Antigravity's list holds the conversations started
-  through this add-on. The **bin** removes one for good, and asks first: it
+  header. Claude Code and DeepSeek keep the name in their own transcript; for the others the
+  add-on keeps it, and their list holds the conversations started through this add-on. The **bin** removes one for good, and asks first: it
   becomes a red tick, and only the second press deletes. A conversation with a
   turn in flight is refused — that transcript is open in the CLI.
 - Under the transcript is **how much of the context window is left**. Past 50% a
-  **Compact** button appears and runs `/compact`. Where the agent does not report the
+  **Compact** button appears and runs `/compact`; Codex and Kimi Code compact by themselves and have
+  no such button. Where the agent does not report the
   figure, the button appears once the conversation is long.
 - Beside it, a count of **unread notices**: what the CLI reported alongside the
   conversation rather than as part of it — a refused request, an unknown command, a
@@ -136,26 +159,28 @@ why the button only appears once the conversation itself is the bulk of the wind
 
 ### Settings
 
-**Settings** opens seven tabs, on **Usage**. All but **Skills** are about the agent on
-show:
+**Settings** opens eight tabs, on **Usage**. All but **Agents** and **Skills** are about the
+agent on show:
 
-- **Usage** — the windows of the plan's allowance: five hours and a week for Claude Code,
-  a week for Antigravity. What is used, when it comes back, and the figure it stops at,
+- **Agents** — which agents there are, and how to sign in to each.
+- **Usage** — the windows of the plan's allowance: five hours and a week for Claude Code and
+  Codex, a week for Antigravity. Qwen Code, Kimi Code and DeepSeek do not say. What is used, when it comes back, and the figure it stops at,
   marked on the bar. Green, amber past 70 per cent, red past 90 — and red for the window
   that is holding work up, whatever figure that is at.
 - **Skills** — everything below.
 - **Permissions** — the agent's settings file, validated as JSON before it is saved:
-  `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`.
-- **MCP** — every configured server with a switch. For Claude Code, switching one off
+  `~/.claude/settings.json`, `~/.gemini/antigravity-cli/settings.json` and the like. Codex has
+  only its **Config**.
+- **MCP** — every configured server with a switch. For Claude Code and DeepSeek, switching one off
   runs `claude mcp remove` and keeps the definition in the agent's home, and switching
-  it on puts it back; Antigravity has its own switch, which is used as it is. The list
+  it on puts it back; the others have a switch of their own, which is used as it is. The list
   shows the name, the transport and the command or address — never an `env`, a header or a
   URL's query string, which is where keys live. Add a server in the terminal with
-  `claude mcp add` or `agy mcp add`.
-- **Memory** — the instructions read before every conversation here: `~/.claude/CLAUDE.md`
-  or `~/.gemini/GEMINI.md`.
-- **Config** — the agent's own configuration file: `~/.claude.json` or `~/.gemini/config/mcp_config.json`.
-  Validated as JSON, saved verbatim, and refused while that agent is working. It can hold
+  the command the tab names.
+- **Memory** — the instructions read before every conversation here: `CLAUDE.md`,
+  `GEMINI.md`, `QWEN.md` or `AGENTS.md` in the agent's own folder.
+- **Config** — the agent's own configuration file, such as `~/.claude.json` or
+  `~/.codex/config.toml`. Validated as JSON or TOML, saved verbatim, and refused while that agent is working. It can hold
   credentials.
 - **Updates** — the CLI's versions and the install, described below.
 
@@ -195,13 +220,16 @@ the agents load. Uploading a name that already exists replaces it.
 
 ### How the agents find them
 
-An uploaded skill goes to both agents, each with a copy of its own, because neither can open
-the other's folder: `~/.claude/skills/<name>/` for Claude Code and `~/.agents/skills/<name>/`
-for Antigravity. The list shows the agent on show; deleting removes both copies. Over the API,
+An uploaded skill goes to every agent that is on, each with a copy of its own, because none can
+open another's folder: `~/.claude/skills/<name>/` for Claude Code and DeepSeek,
+`~/.qwen/skills/<name>/` for Qwen Code, `~/.kimi-code/skills/<name>/` for Kimi Code and
+`~/.agents/skills/<name>/` for the rest. An agent
+switched on later gets the skills all the others have. The list shows the agent on show; deleting
+removes every copy. Over the API,
 `?agent=` limits any of this to one agent. Each job is a fresh CLI process, so a newly uploaded
 skill is picked up by the next run.
 
-A prompt that begins with `/<name>` runs that skill, with either agent, whether or not it has
+A prompt that begins with `/<name>` runs that skill, with any agent, whether or not it has
 `disable-model-invocation`. Send no `lean` with it: that turns skills off. Antigravity reads the
 file with a tool, 45 KiB or 800 lines at a time, so keep the essentials of a longer one at the
 top. To give the agents different versions of a skill, upload each with `?agent=`.
@@ -216,10 +244,15 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 
 ## Configuration
 
+Home Assistant shows the options in sections: the common ones, one section for each agent, then
+*Allowance of the plan* and *Work at the same time*. In YAML an option is inside its section, as in
+`claude: {claude_model: opus}`. Options saved before 2.0.0, when there were no sections, are moved
+into them at the first start.
+
 | Option | Default | Notes |
 | --- | --- | --- |
 | `api_token` | made at the first start | What a caller of the API sends. Empty it and restart for a new one. See below. |
-| `default_agent` | `antigravity` | Who answers a request that names no agent: `antigravity` or `claude`. If that one is not signed in the request is refused; the other never steps in. |
+| `default_agent` | `claude` | Who answers a request that names no agent: `claude`, `antigravity`, `codex`, `qwen`, `kimi` or `deepseek`. If that one is not signed in the request is refused, and no other steps in; if it is switched off, the first one that is on answers. |
 | `claude_model` | `default` | Default for jobs that do not name one. See below. |
 | `claude_effort` | `medium` | How long it thinks before answering: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `claude_permission_mode` | `manual` | What it may do unasked: `manual`, `plan`, `acceptEdits`, `auto`, `dontAsk`. `bypassPermissions` is deliberately not offered. |
@@ -227,12 +260,19 @@ Uninstalling the add-on does remove the volume. If a skill exists only here, use
 | `antigravity_effort` | `low` | The same five levels, of which each model has its own few; one the model lacks is left out. |
 | `antigravity_permission_mode` | `accept-edits` | `accept-edits`, `default` or `plan`. See below. |
 | `antigravity_allow_commands` | `false` | Whether Antigravity may run any command without asking. See below. |
+| `codex_model`, `qwen_model`, `kimi_model` | `default` | A name the console offers for that agent, or `default` for its own choice. |
+| `codex_effort` | `medium` | The same five levels. |
+| `codex_permission_mode` | `danger-full-access` | Or `read-only`. See below. |
+| `qwen_permission_mode` | `auto-edit` | `auto-edit`, `default` or `plan`. |
+| `deepseek_model` | `default` | `deepseek-flash`, which is the default, or `deepseek-v4-pro`. |
+| `deepseek_effort` | `medium` | The same five levels. |
+| `deepseek_permission_mode` | `manual` | As for Claude Code, without `auto`. |
 | `timeout_minutes` | `90` | A run past this is killed and the job marked failed. |
 | `synced_plugins` | `false` | Claude Code only. Plugins claude.ai syncs to the account stay disabled unless switched on by hand with `claude plugin enable <name>@synced`. `true` leaves them as they come. |
 | `max_parallel` | `5` | How many turns run at once. Different conversations run side by side; one conversation's turns still run in order. `1` is the old one-at-a-time queue. |
 | `ready_processes` | `3` | Antigravity processes started before anybody asks, `0` to `6`. See [Quick answers](#quick-answers). |
 | `auto_update` | `true` | Install a newer CLI by itself. See below. |
-| `session_threshold` | `90` | Per cent of the five-hour window at which work stops. Claude Code only. |
+| `session_threshold` | `90` | Per cent of the five-hour window at which work stops. Claude Code and Codex. |
 | `week_threshold` | `90` | Per cent of the weekly window at which work stops. |
 | `guard_limits` | `true` | Act on those figures, rather than only report them. |
 | `usage_check_seconds` | `180` | The allowance is read no more often than this. |
@@ -243,11 +283,15 @@ and the API both override them per message. A value outside the documented set i
 refused with `400` rather than passed to the CLI to fail there.
 
 **What runs without asking.** Nobody is there to answer a question, so whatever an agent would
-ask about is refused, and a job says what in `refused`. Either agent may search the web, and
-read and write files as its own unprivileged user, inside this container. Claude Code may run
-commands too. **Antigravity may run commands only with `antigravity_allow_commands` on**, which
+ask about is refused, and a job says what in `refused`. Every agent may search the web, and
+read and write files as its own unprivileged user, inside this container. All but Antigravity may
+run commands too. **Antigravity may run commands only with `antigravity_allow_commands` on**, which
 a skill that runs scripts needs. Everything else, such as an MCP tool, needs a rule in
-**Settings → Permissions**. Neither agent can be told to skip its permission checks here. To
+**Settings → Permissions**. Claude Code cannot be told to skip its permission checks here.
+**Codex and Kimi Code ask about nothing**: Codex's own sandbox does not work inside a container, so
+its choice is between `danger-full-access`, which is Codex's name for doing without it, and
+`read-only`, which runs no commands at all; Kimi Code has one mode for work that nobody watches.
+What holds them is the Unix user, as [Security](#security) says, and not their own rules. To
 allow a job less, name its `tools`, or send `lean`.
 
 Antigravity finds things with a web search but has no tool of its own to open a page: with
@@ -260,7 +304,8 @@ available, not the account's entitlements.
 
 ### Choosing a model
 
-For Claude Code (Antigravity's own list comes from `agy models`):
+For Claude Code (the other agents say themselves which models they have, and the console lists
+them):
 
 | Value | What it is |
 | --- | --- |
@@ -294,11 +339,12 @@ and the two buttons — *check now*, which is the only thing here that reaches t
 network, and *Update*. A version waiting to be installed is announced in the
 masthead, so it is not something you have to go looking for. With `auto_update` on,
 the add-on also checks at start and once a day and installs the newest release on
-the chosen channel, each agent on its own.
+the chosen channel, each agent on its own. Agents that are off are left alone.
 
 Each CLI lives in its agent's `~/.local/bin` — inside `/data`, so **an update outlives a restart**.
-Claude Code updates with `claude install <channel>`; Antigravity's build is downloaded from
-Google's release manifest and checked against its SHA-512 before it replaces the old one.
+Claude Code updates with `claude install <channel>`; the build of any other is downloaded from
+its maker's own release and checked against the checksum published with it before it replaces the
+old one.
 `GET /version` gives the resolved path in `binary`.
 
 An install takes roughly half a minute. It runs in the background and its progress
@@ -311,13 +357,13 @@ is written to `/data/update-<agent>.json`, so:
 - the result of the last update stays visible until the next one.
 
 Updating an agent is refused while that agent is working, so its program is never swapped
-out from under a run; the other is not held up. The automatic check simply tries again on its next pass.
+out from under a run; the others are not held up. The automatic check simply tries again on its next pass.
 
 ### Reaching the API from another add-on
 
 1. Start the add-on once. It makes an `api_token` and puts it first in its **Configuration**
    tab; reload the page if it is not there yet.
-2. Copy it. It is not a Home Assistant access token and not an API key of either provider,
+2. Copy it. It is not a Home Assistant access token and not an API key of any provider,
    just a secret the caller and this add-on share.
 3. Map port `7682` in the add-on's **Network** section.
 4. Call `http://<home-assistant-ip>:7682/` with
@@ -342,24 +388,27 @@ Every route except `GET /ping` needs `Authorization: Bearer <api_token>` once a
 token is set. Requests must carry a `Content-Length`; chunked bodies are rejected
 with `411` rather than silently arriving empty.
 
-**Choosing the agent.** `POST /jobs` and `POST /chat` take `"agent": "claude"` or
-`"antigravity"` in the body; `/health`, `/version`, `/update`, `/settings`, `/files`,
+**Choosing the agent.** `POST /jobs` and `POST /chat` take `"agent"` in the body: `claude`,
+`antigravity`, `codex`, `qwen`, `kimi` or `deepseek`; `/health`, `/version`, `/update`, `/settings`, `/files`,
 `/mcp`, `/usage` and `/skills` take `?agent=`. Without it a job that `resume`s a conversation goes to
 the agent the conversation belongs to, the console's own messages go to the agent on show,
-and everything else goes to `default_agent`. Naming one agent and resuming the other's
-conversation is refused with `409`. A job reports its `agent` back.
+and everything else goes to `default_agent`. Naming one agent and resuming another's
+conversation is refused with `409`, and so is an agent that is switched off, with the code `agent_off`. A job
+reports its `agent` back.
 
 A caller need not know which agent it gets: requests, statuses, results and errors have the
-same shape for both. Where they really differ — models, efforts, modes, windows of the plan —
+same shape for all. Where they really differ — models, efforts, modes, windows of the plan —
 `GET /health` lists what the agent has, and anything else — `haiku` sent to Antigravity, say —
 is refused at once with `400` and the agent's name. A job that resumes a conversation nobody
-knows ends as `failed`; it never opens another in its place. An Antigravity nobody has signed in to
+knows ends as `failed`; it never opens another in its place. An agent nobody has signed in to
 answers `503` and says so.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/ping` | Liveness only, no token, no detail — for a watchdog |
-| `GET` | `/health` | The agent, both agents' names, version, sign-in state, skill count, queue depth and turns running, update state |
+| `GET` | `/agents` | Every agent there is: whether it is on, installed, signed in, downloading, and what went wrong |
+| `PUT` | `/agents` | `{"enabled": ["claude", "codex"]}` — which are on. New ones are downloaded at once |
+| `GET` | `/health` | The agent, the names of all that are on, version, sign-in state, skill count, queue depth and turns running, update state |
 | `GET` | `/version` | Installed and available versions, and the resolved binary path |
 | `GET` | `/update` | Progress or result of the most recent update |
 | `POST` | `/update?target=` | Start an update. `target` is `latest`, `stable` or a version; defaults to `update_channel`. Returns `202` at once |
@@ -373,14 +422,14 @@ answers `503` and says so.
 | `GET` | `/skills` | An agent's installed skills with metadata |
 | `POST` | `/skills?name=<name>` | Install or replace; body is the `.tar.gz`. `name` is optional — without it the name comes from `SKILL.md` |
 | `GET` | `/skills/<name>/archive` | Download the skill as `.tar.gz` |
-| `DELETE` | `/skills/<name>` | Remove a skill from both agents, or from `?agent=` |
+| `DELETE` | `/skills/<name>` | Remove a skill from every agent, or from `?agent=` |
 | `GET` | `/chat` | The conversation: its id and name, the transcript, the queue, a failed turn, notices, context left |
 | `POST` | `/chat` | Send a message. Same body as a job, started at once |
 | `GET` | `/chat/sessions` | The conversations of the agent on show, or of `?agent=`, and which one is current |
 | `POST` | `/chat/agent` | `{"agent": …}` — which agent the console shows |
 | `POST` | `/chat/new` | Forget the current conversation, so the next message starts one |
 | `POST` | `/chat/resume` | `{"session": …}` — continue that conversation |
-| `POST` | `/chat/rename` | `{"session": …, "title": …}`. `200` with the new title, at once and without a turn; `404` for a conversation neither agent has |
+| `POST` | `/chat/rename` | `{"session": …, "title": …}`. `200` with the new title, at once and without a turn; `404` for a conversation no agent has |
 | `DELETE` | `/chat/sessions/<id>` | Delete a conversation — its transcript, which is the only place it lives |
 | `POST` | `/chat/compact` | Runs `/compact` on the current conversation |
 | `POST` | `/jobs` | `{"agent": …, "prompt": …, "model": …, "start": true}` |
@@ -390,7 +439,7 @@ answers `503` and says so.
 | `POST` | `/jobs/<id>/cancel` | Stop a run, or drop it from the queue |
 | `POST` | `/jobs/<id>/pause` | Freeze the run and its subagents. Spends nothing, loses nothing, and the timeout stops counting |
 | `POST` | `/jobs/<id>/resume` | Let it carry on |
-| `GET` | `/usage` | How much of the plan's allowance is gone (`session` is `null` for Antigravity), when each resets, and whether that is `enough` to work on — each window against its own figure, `session_threshold` and `week_threshold` |
+| `GET` | `/usage` | How much of the plan's allowance is gone (`session` is `null` where there is no such window; `available: false` with the code `no_allowance` for an agent that does not say), when each resets, and whether that is `enough` to work on — each window against its own figure, `session_threshold` and `week_threshold` |
 | `GET` | `/jobs/<id>` | Status, result or error, and produced files. While it runs, also `partial` and `activity`. `?wait=60` answers once the job ends |
 | `GET` | `/jobs/<id>/files/<path>` | Download a produced file |
 | `DELETE` | `/jobs/<id>` | Delete the job and its files |
@@ -422,16 +471,16 @@ it is `failed`. `messages` in the job lists them, and `heard` says which the age
 `request_id`: when its answer is lost, look in `messages` before sending again.
 
 It is refused with `409` and a `code`: `not_running` when the job has ended, is just ending or is
-being stopped, and `not_supported` for Antigravity, a `lean` job without `tools` and `/compact`. After either,
+being stopped, and `not_supported` for any agent but Claude Code and DeepSeek, a `lean` job without `tools` and `/compact`. After either,
 send the message as the next turn. A job may still be `running` for a while after it stopped
 taking messages, when it left work in the background.
 
 **Errors.** Every refusal is `{"error": "…"}`, a sentence for a person. The ones a program can do
 something about have a `code` as well: `limits` (`429`, with `window`, `resets_at` and a
-`Retry-After` header), `not_installed` and `not_signed_in` (both `503`), `not_running` and
-`not_supported` (both `409`). A failed job has a `code` of its own when the
-reason is `not_installed` or `not_signed_in`. The second comes from a request only for Antigravity: Claude Code can also work
-on an API key of yours, so there it is the job that fails with it.
+`Retry-After` header), `not_installed` and `not_signed_in` (both `503`), `not_running`,
+`not_supported` and `agent_off` (all `409`). A failed job has a `code` of its own when the
+reason is `not_installed` or `not_signed_in`. The second never comes from a request for Claude Code, which can also
+work on an API key of yours: there it is the job that fails with it.
 
 **Sending again.** When the answer to a `POST /jobs` or `POST /chat` is lost, send the same body
 again with the same `request_id`, a string of your own of up to 100 letters, digits and `._:-`.
@@ -459,13 +508,14 @@ is not a chat turn, whose session nothing lists. Renaming one later is `POST /ch
 commands, no MCP servers. Most of what an agent sends with every turn is the description
 of what it can do — some 25,000 tokens — and a question to a voice assistant needs none of
 it, so a lean turn answers seconds sooner. `system_prompt` replaces the agent's
-own system prompt (up to 20,000 characters); it is not kept with the conversation, so a
+own system prompt (up to 20,000 characters; Kimi Code takes it, and `tools`, only from the turn
+that begins a conversation); it is not kept with the conversation, so a
 caller resuming one sends it again on every turn. The two go together naturally but either
 works alone.
 
 `tools` is a list of built-in tools the turn keeps, in place of the whole set — `["WebSearch"]`
 for a lean voice turn that may still look things up, `[]` for none. Claude Code's names work
-for both agents: the common ones are translated for Antigravity. A tool named there is
+for every agent: the common ones are translated. A tool named there is
 also allowed without asking, so it works under `dontAsk` too.
 
 Turns of different conversations run at the same time, up to `max_parallel` of them; past
@@ -513,8 +563,9 @@ answers `429`, which is taken at its word: a quarter of an hour of silence, long
 asks for longer, and *refresh* cannot shorten it. The **Usage** tab in
 Settings shows both windows, when each comes back, and reads them again on request.
 
-Everything above holds for both agents, each against its own account; Antigravity has the
-weekly window only. The rest of this section is about Claude Code.
+Everything above holds for each agent that reports its allowance, against its own account; Codex
+does with a ChatGPT plan, and Antigravity has the weekly window only. Qwen Code, Kimi Code and
+DeepSeek report none, so nothing stops them: watch what DeepSeek spends on its own site. The rest of this section is about Claude Code.
 
 The reading uses the sign-in from the terminal, and that access token lives about eight
 hours. The CLI renews it while it runs; the add-on keeps it warm all the time — a
@@ -611,24 +662,24 @@ megabytes of memory; on a small machine set `ready_processes` to `1`, or to `0` 
 ## Security
 
 **The agents are kept apart by Unix users.** Each one, with its terminal and everything it
-starts, runs as an unprivileged user of its own — `agent-claude` and `agent-antigravity` — with
-its own home (`/data/home-claude`, `/data/home-antigravity`), temporary folder and job folders,
-all closed to everybody else. Neither can read the other's files, conversations or sign-in, look
-into or stop the other's processes, open the other's terminal, read the add-on's options, or use
+starts, runs as an unprivileged user of its own, `agent-<name>`, with its own home,
+`/data/home-<name>`, temporary folder and job folders,
+all closed to everybody else. None can read another's files, conversations or sign-in, look
+into or stop another's processes, open another's terminal, read the add-on's options, or use
 this API: it asks for its token on localhost too. Each agent's own rules also tell it to leave
-the other alone, but the rules are not what enforces it. `tools/check-isolation.sh` in the
+the others alone, but the rules are not what enforces it. `tools/check-isolation.sh` in the
 repository tries all of this in a built image.
 
 What that does not cover:
 
-- **It is one container.** Both agents share a kernel, a network and an address. Two separate
+- **It is one container.** The agents share a kernel, a network and an address. Separate
   containers would be a stronger wall, and Home Assistant gives an add-on one.
 - **An agent can read its own credentials**, and so can a skill or a document that talks it into
   doing so. It has unrestricted outbound network. **Treat an installed skill and a job input as
   code you are choosing to run.** Permission modes and allowed tools shape what an agent does by
   default; they are **not a security boundary**.
 - **Command lines are visible to every user of a container.** The add-on keeps prompts off them.
-  Switching an MCP server of Claude Code back on passes its definition, secrets included, on a
+  Switching an MCP server of Claude Code or DeepSeek back on passes its definition, secrets included, on a
   command line for a moment.
 
 The terminals ask for no password and are reachable only through Home Assistant ingress, which is restricted to the Supervisor's address. Nothing outside
@@ -655,7 +706,7 @@ which are downloaded again after a restore.
 
 - **Allow 4 GB+ RAM**: a large skill spawns subagents on top of
   that. Check **Settings → System → Hardware** first.
-- **Several turns at once**, up to `max_parallel`, of either agent. Each is a process of a
+- **Several turns at once**, up to `max_parallel`, of any agent. Each is a process of a
   few hundred megabytes, and this shares a box with Home Assistant.
 - **The job API exists because the run is long.** Driving a model's API directly
   would mean reimplementing agentic tool use and skill discovery, and paying
@@ -675,11 +726,12 @@ which are downloaded again after a restore.
   otherwise, and that goes for the console's too.
 - **Turn the add-on's Watchdog option on.** It defaults to off. With it on, Home
   Assistant restarts the add-on when the container reports itself unhealthy, and what
-  the image checks is nginx, the API behind it and the terminal — every thirty seconds,
+  the image checks is nginx, the API behind it and the terminals — every thirty seconds,
   three failures before it counts. That catches one of the three processes dying while
   the others keep the container looking alive.
 - **`--bare` is deliberately not used.** Bare mode skips skill discovery and
   ignores the sign-in, requiring `ANTHROPIC_API_KEY` instead.
+- **Codex and Qwen Code** need nothing but what the add-on downloads; no Node is installed.
 - **Claude Code's first settings** are written once, at first start:
   `permissions.defaultMode: auto`, `enableArtifact: false`,
   `workflowSizeGuideline: small` and `autoCompactWindow: 500000`. Later edits are left

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.2
+
+- The allowance of Codex on a free plan is for 30 days, and is called so, not *This week*.
+
 ## 2.2.1
 
 - Claude Code on an API key can be written to in the console again: since 2.1.1 there was only

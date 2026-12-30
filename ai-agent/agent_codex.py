@@ -386,12 +386,18 @@ def read_windows() -> dict:
         limits = ask_server("account/rateLimits/read")["rateLimits"]
         for window in filter(None, (limits["primary"], limits["secondary"])):
             resets = window["resetsAt"]
+            days = (window["windowDurationMins"] or 0) // (24 * 60)
             # Up to a day it is the short one.
-            kind = "session" if (window["windowDurationMins"] or 0) <= 24 * 60 else "week"
-            windows[kind] = {
+            kind = "session" if days <= 1 else "week"
+            read = {
                 "percent": round(float(window["usedPercent"]), 1),
                 "resets_at": datetime.fromtimestamp(resets, UTC).isoformat() if resets else None,
             }
+            # A free plan has a month in place of the week.
+            if days > 7:
+                read["days"] = days
+            if not windows[kind] or windows[kind]["percent"] < read["percent"]:
+                windows[kind] = read
     except (OSError, ValueError, KeyError, TypeError) as exc:
         # An API key is paid by use: there is no plan, and so nothing to read.
         return NO_ALLOWANCE if "authentication" in str(exc) else {"reason": str(exc)[:200]}

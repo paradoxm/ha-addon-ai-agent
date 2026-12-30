@@ -19,7 +19,11 @@ max_context_size = 10000
 AGENTS = {
     "claude": ("claude", "stub-claude.py", {}),
     "antigravity": ("agy", "stub-agy.py", {}),
-    "codex": ("codex", "stub-codex-qwen-kimi.py", {".codex/auth.json": "{}"}),
+    "codex": (
+        "codex",
+        "stub-codex-qwen-kimi.py",
+        {".codex/auth.json": "{}", ".local/bin/codex-code-mode-host": ""},
+    ),
     "qwen": (
         "qwen",
         "stub-codex-qwen-kimi.py",

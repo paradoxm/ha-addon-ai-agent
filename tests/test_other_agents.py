@@ -270,14 +270,22 @@ def github(monkeypatch, tmp_path):
         }[agent]
         archive = archive_with(member, offer.get("kind", tarfile.REGTYPE))
         digest = offer.get("digest") or hashlib.sha256(archive).hexdigest()
-        asset = {"name": file, "digest": f"sha256:{digest}", "browser_download_url": "https://x/a"}
-        release = {"tag_name": offer.get("tag", tag), "assets": [asset]}
+        asset = {"digest": f"sha256:{digest}", "browser_download_url": "https://x/a"}
+        assets = [asset | {"name": file}]
+        archives = {"https://x/a": archive}
+        if agent == "codex":
+            helper = member.replace("codex-", "codex-code-mode-host-", 1)
+            archives["https://x/b"] = archive_with(helper)
+            digest = hashlib.sha256(archives["https://x/b"]).hexdigest()
+            asset = {"digest": f"sha256:{digest}", "browser_download_url": "https://x/b"}
+            assets.append(asset | {"name": f"{helper}.tar.gz"})
+        release = {"tag_name": offer.get("tag", tag), "assets": assets}
         # Kimi's repository publishes other things in the same list.
         other = {"tag_name": "@moonshot-ai/desktop@9.9.9", "assets": []}
         answer = release if agent == "codex" else [other, release]
 
         def urlopen(url, timeout):
-            return io.BytesIO(archive if url == "https://x/a" else json.dumps(answer).encode())
+            return io.BytesIO(archives.get(url) or json.dumps(answer).encode())
 
         cli = agents.AGENTS[agent]
         monkeypatch.setattr(cli._module.platform, "machine", lambda: machine)
@@ -295,7 +303,9 @@ def test_a_build_is_downloaded_checked_and_swapped_in(github, tmp_path, agent):
     done = cli.install("latest")
 
     assert (done.returncode, done.stdout) == (0, "installed 1.7.0")
-    assert [path.name for path in tmp_path.iterdir()] == [cli.BINARY]
+    # Without its helper, Codex answers but can run no command.
+    helpers = {"codex-code-mode-host"} if agent == "codex" else set()
+    assert {path.name for path in tmp_path.iterdir()} == {cli.BINARY} | helpers
     assert (tmp_path / cli.BINARY).stat().st_mode & 0o777 == 0o755
     assert cli.refresh_available() == "1.7.0"
 
@@ -313,6 +323,17 @@ def test_a_build_that_is_not_right_replaces_nothing(github, tmp_path, agent, off
 
     assert done.returncode == 1 and error in done.stderr
     assert (tmp_path / cli.BINARY).read_text() == "the old one"
+
+
+def test_a_codex_without_its_helper_counts_as_missing_so_that_it_is_downloaded(github, tmp_path):
+    cli = github("codex")
+    (tmp_path / "codex").write_text("#!/bin/sh\necho codex-cli 1.6.0\n")
+    (tmp_path / "codex").chmod(0o755)
+
+    assert cli.installed_version(force=True) is None
+
+    assert cli.install("latest").returncode == 0
+    assert (tmp_path / "codex-code-mode-host").stat().st_mode & 0o777 == 0o755
 
 
 def test_a_list_without_the_cli_leaves_the_known_version_alone(github):

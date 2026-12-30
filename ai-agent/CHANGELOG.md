@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.4
+
+- Fixed: Codex answered, but could run no command with its newer models: a second program it
+  needs was not downloaded. It is fetched by itself after this update.
+
 ## 2.0.3
 
 - The last item in the list of agents is *Set up agents…*: it switches them off as well as on.

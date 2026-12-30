@@ -76,6 +76,8 @@ HINTS = {
     "memory": "AGENTS.md",
 }
 BINARY = "codex"
+# What the newer models run commands through. It has to be beside the program, of its release.
+HELPER = "codex-code-mode-host"
 RELEASE_URL = "https://api.github.com/repos/openai/codex/releases/latest"
 RELEASE_TAG = re.compile(r"rust-v([0-9]+(?:\.[0-9]+)*)")
 AUTH_PATH = STATE / "auth.json"
@@ -414,6 +416,9 @@ def read_windows() -> dict:
 
 def installed_version(force: bool = False) -> str | None:
     """`codex-cli 0.180.0`: the name comes first."""
+    if (ACCOUNT.local_bin / BINARY).exists() and not (ACCOUNT.local_bin / HELPER).exists():
+        # Half of it, as this add-on once installed it: it answers, and can run no command.
+        return None
     return cached_version(ACCOUNT, BINARY, INSTALLED_CACHE, force, word=1)
 
 
@@ -425,9 +430,14 @@ def refresh_available() -> str | None:
 
 def install(target: str) -> subprocess.CompletedProcess:
     arch = "aarch64" if platform.machine() in {"aarch64", "arm64"} else "x86_64"
-    program = f"codex-{arch}-unknown-linux-musl"
     release = github_release(RELEASE_URL, RELEASE_TAG)
-    return install_release(ACCOUNT, BINARY, release, f"{program}.tar.gz", program)
+    # The program last: the version is read from it, so if either fails, this is tried again.
+    for binary in (HELPER, BINARY):
+        program = f"{binary}-{arch}-unknown-linux-musl"
+        done = install_release(ACCOUNT, binary, release, f"{program}.tar.gz", program)
+        if done.returncode:
+            break
+    return done
 
 
 # --------------------------------------------------------------------------- #

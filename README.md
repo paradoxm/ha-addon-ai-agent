@@ -17,8 +17,8 @@ n8n workflow, a script.
   it is written, add a message to work under way, keep notes of your own between runs. Repeating
   a request whose answer was lost does not start it twice.
 - **Your plan instead of a bill per request.** Each agent is its maker's own program, signed in
-  with the account you have. An API key works too where the maker sells one, and DeepSeek takes
-  nothing else.
+  with the account you have. An API key works too where the maker sells one. DeepSeek alone
+  has no plan, and is paid by use.
 - **It minds the allowance.** Work stops before the plan runs out and carries on when it resets,
   for the agents that say how much is left: Claude Code, Codex and Antigravity.
 - **Agents are kept apart.** Each has its own Unix user, files and sign-in, and cannot open

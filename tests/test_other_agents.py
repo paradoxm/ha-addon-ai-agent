@@ -665,6 +665,36 @@ def test_deepseek_is_asked_for_a_model_and_a_level_it_has(turn_of, asked, given)
     assert (route["model"], route["reasoningEffort"]) == given
 
 
+RECORD = "records:\n  deepseek-account-platform/{}:\n    kind: grant\n"
+
+
+def test_deepseek_answers_on_the_account_when_there_is_one(
+    turn_of, file_kept, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(DEEPSEEK, "KEY_PATH", tmp_path / "none")
+    assert not DEEPSEEK.signed_in()
+    file_kept(DEEPSEEK.ACCOUNT_PATH, RECORD.format("default"))
+    assert DEEPSEEK.signed_in()
+
+    argv, _ = turn_of("deepseek")
+    rows = {row.get("id"): row for row in json.loads(Path(argv[4]).read_text())}
+
+    assert rows["agent-default-model"]["config"]["provider"] == "deepseek-account"
+    assert rows["credentials"] == {"id": "credentials", "disabled": False}
+
+
+def test_an_account_deepseek_no_longer_accepts_is_said_to_be_so(file_kept, monkeypatch, tmp_path):
+    # What dsh leaves of it: the name it gave this machine.
+    file_kept(DEEPSEEK.ACCOUNT_PATH, RECORD.format("device"))
+    monkeypatch.setattr(DEEPSEEK, "KEY_PATH", tmp_path / "none")
+    cut = {"type": "final", "reason": {"kind": "cancelled"}}
+    (tmp_path / "stream.jsonl").write_text(json.dumps(cut) + "\n")
+
+    outcome = DEEPSEEK.stream_result(tmp_path)
+
+    assert outcome["is_error"] and "press Sign in" in outcome["result"]
+
+
 def test_a_lean_turn_of_deepseek_has_the_prompt_and_the_tools_of_its_caller_only(turn_of):
     argv, _ = turn_of("deepseek", lean=True, tools=["WebSearch"], system_prompt="Be brief.")
     rows = rows_of(argv)

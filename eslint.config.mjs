@@ -22,7 +22,7 @@ export default [
         },
     },
     {
-        files: ["tests/frontend/**/*.mjs"],
+        files: ["tests/frontend/**/*.mjs", "ai-agent/*.mjs"],
         languageOptions: {
             ecmaVersion: 2023,
             sourceType: "module",

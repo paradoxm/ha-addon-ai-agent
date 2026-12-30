@@ -2,6 +2,7 @@
 
 import io
 import urllib.error
+from typing import ClassVar
 from urllib.parse import quote
 
 import common
@@ -350,21 +351,39 @@ def test_the_first_install_runs_anthropic_s_own_installer(addon, monkeypatch):
     assert asked["agent"] == "ai-agent-addon"
 
 
-def test_the_loop_tries_a_failed_install_again_soon(addon, monkeypatch):
+@pytest.mark.parametrize(
+    ("enabled", "version", "looked", "wait"),
+    [
+        (["antigravity"], None, 1, "INSTALL_RETRY_SEC"),
+        (["antigravity"], "1.6.4", 1, "CHECK_INTERVAL_SEC"),
+        # Switched off, it is neither installed nor updated.
+        (["claude"], None, 0, "CHECK_INTERVAL_SEC"),
+    ],
+)
+def test_the_loop_tries_a_failed_install_again_soon(
+    addon, monkeypatch, enabled, version, looked, wait
+):
     class Stop(Exception):
         pass
 
-    slept = []
+    class Clock:
+        waited: ClassVar[list] = []
 
-    def sleep(seconds):
-        slept.append(seconds)
-        raise Stop
+        def clear(self):
+            pass
 
-    monkeypatch.setattr(addon, "auto_update_pass", lambda _agent: "failed")
-    monkeypatch.setattr(addon.agent_antigravity, "installed_version", lambda: None)
-    monkeypatch.setattr(addon, "time", type("Clock", (), {"sleep": staticmethod(sleep)}))
+        def wait(self, seconds):
+            self.waited.append(seconds)
+            raise Stop
+
+    passes = []
+    monkeypatch.setattr(addon, "auto_update_pass", passes.append)
+    monkeypatch.setattr(addon, "enabled_agents", lambda: enabled)
+    monkeypatch.setattr(addon.agent_antigravity, "installed_version", lambda: version)
+    monkeypatch.setitem(addon.SWITCHED_ON, "antigravity", Clock())
 
     with pytest.raises(Stop):
         addon.auto_update_loop("antigravity")
 
-    assert slept == [addon.INSTALL_RETRY_SEC]
+    assert len(passes) == looked
+    assert Clock.waited.pop() == getattr(addon, wait)

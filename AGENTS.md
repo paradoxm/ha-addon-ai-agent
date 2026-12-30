@@ -8,3 +8,7 @@
 - Code, comments and docs are in English.
 - Changes reach `main` only through a pull request, and only the owner, `paradoxm`, merges it.
   Run `tools/check.sh` before opening one: nothing on GitHub does it for you.
+- Tests cover at least 98% of the lines of the server and of the console each; below that, a
+  change also adds what is missing. A test is there for a case that can go wrong for a person or
+  a caller: what they do, and what they must get. None is written only to run a line; code no
+  such case reaches is removed instead.

@@ -14,5 +14,6 @@ select = ["E", "W", "F", "I", "B", "BLE", "S", "SIM", "UP", "RUF"]
 "tests/**" = ["S101", "S104", "S105", "S106"]
 "tools/stub-claude.py" = ["S101", "S108"]
 "tools/stub-agy.py" = ["S108"]
+"tools/stub-codex-qwen-kimi.py" = ["S108"]
 # Its whole job is to start things as somebody else, inside a throwaway container.
 "tools/isolation_probe.py" = ["S603", "S607"]

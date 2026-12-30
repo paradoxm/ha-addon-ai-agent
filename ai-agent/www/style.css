@@ -38,6 +38,31 @@
     --glow: #17202a;
 }
 
+
+:root[data-agent="codex"] {
+    --accent: #6fc7b7;
+    --accent-deep: #3f8d80;
+    --glow: #142422;
+}
+
+:root[data-agent="qwen"] {
+    --accent: #b9a3ef;
+    --accent-deep: #7d67b8;
+    --glow: #1f1a2a;
+}
+
+:root[data-agent="kimi"] {
+    --accent: #ee9ab4;
+    --accent-deep: #b5637d;
+    --glow: #281a1f;
+}
+
+:root[data-agent="deepseek"] {
+    --accent: #8fa2f6;
+    --accent-deep: #5a6cc0;
+    --glow: #181b2b;
+}
+
 * { box-sizing: border-box; }
 
 /* The browser hides [hidden] with its own `display: none`, and any author rule
@@ -213,8 +238,8 @@ code { font-family: var(--mono); color: var(--accent); }
 
 .readout dd { max-width: 20ch; }
 
-.readout dd.is-ok { color: var(--ok); }
-.readout dd.is-bad { color: var(--bad); }
+.readout .is-ok { color: var(--ok); }
+.readout .is-bad { color: var(--bad); }
 
 .actions {
     align-self: flex-end;
@@ -1296,6 +1321,27 @@ button { font-family: var(--mono); cursor: pointer; }
 
 /* Switched off reads as switched off, without hiding what it is. */
 .mcp--off .mcp__name { color: var(--ink-faint); }
+.mcp > .ghost {
+    flex: none;
+    align-self: center;
+    margin-left: auto;
+    border-color: var(--accent);
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.agents__welcome { margin: 4px 0 6px; font-family: var(--serif); font-size: 21px; font-weight: 400; }
+#agents-welcome { margin-bottom: 16px; }
+/* Always in sight: on a small screen the list is longer than the sheet. */
+#pane-agents .pane__actions {
+    position: sticky;
+    bottom: -22px;
+    margin-bottom: -22px;
+    padding: 12px 0;
+    background: var(--panel);
+}
+.agents__state { flex: 1 1 100%; font-size: 12px; color: var(--ink-dim); overflow-wrap: anywhere; }
+.agents__state.is-bad { color: var(--bad); }
 .mcp--off .pill { opacity: 0.55; }
 
 /* A real checkbox, moved out of sight rather than replaced: the label, the keyboard

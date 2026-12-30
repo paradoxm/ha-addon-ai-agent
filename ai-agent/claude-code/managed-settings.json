@@ -4,6 +4,12 @@
     "deny": [
       "Read(//data/home-antigravity/**)",
       "Edit(//data/home-antigravity/**)",
+      "Read(//data/home-codex/**)",
+      "Edit(//data/home-codex/**)",
+      "Read(//data/home-qwen/**)",
+      "Edit(//data/home-qwen/**)",
+      "Read(//data/home-kimi/**)",
+      "Edit(//data/home-kimi/**)",
       "Read(//data/options.json)",
       "Edit(//data/options.json)"
     ]

@@ -6,7 +6,7 @@ conftest import time, because pytest imports this file before any test module â€
 which is the only ordering that makes a module-level snapshot safe to test.
 
 Nothing here mocks the add-on's own code. The tests drive the real HTTP server and
-stand-in `claude` and `agy` binaries that produce genuine `stream-json` output, so a test
+stand-ins for the CLIs that produce genuine `stream-json` output, so a test
 that passes says something about what a caller will see.
 """
 
@@ -30,8 +30,6 @@ import pytest
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent
 ADDON_DIR = REPO_ROOT / "ai-agent"
-STUB_CLAUDE_SOURCE = REPO_ROOT / "tools" / "stub-claude.py"
-STUB_AGY_SOURCE = REPO_ROOT / "tools" / "stub-agy.py"
 
 API_TOKEN = "tests-token-tests-token"
 JOB_TIMEOUT_MINUTES = 5
@@ -55,25 +53,34 @@ DATA_DIR = Path(tempfile.mkdtemp(prefix="addon-tests-"))
     )
 )
 
-# The stand-in has to be found as `claude`, and the add-on snapshots the
+# The stand-ins have to be found under the names of the CLIs, and the add-on snapshots the
 # environment at import time, so PATH is set before the import below.
 STUB_BIN_DIR = DATA_DIR / "bin"
-STUB_BIN_DIR.mkdir()
-shutil.copy(STUB_CLAUDE_SOURCE, STUB_BIN_DIR / "claude")
-(STUB_BIN_DIR / "claude").chmod(0o755)
-shutil.copy(STUB_AGY_SOURCE, STUB_BIN_DIR / "agy")
-(STUB_BIN_DIR / "agy").chmod(0o755)
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+import stand_ins  # noqa: E402
+
+stand_ins.stage(DATA_DIR, lambda _agent: STUB_BIN_DIR)
+# Every agent is on, unless a test says otherwise.
+(DATA_DIR / "agents.json").write_text(
+    json.dumps({"enabled": list(stand_ins.AGENTS), "chosen": True})
+)
 os.environ["PATH"] = f"{STUB_BIN_DIR}{os.pathsep}{os.environ['PATH']}"
 os.environ["ADDON_DATA"] = str(DATA_DIR)
 
 sys.path.insert(0, str(ADDON_DIR))
 import agent_antigravity  # noqa: E402  the environment above has to be in place first
 import agent_claude  # noqa: E402
+import agent_codex  # noqa: E402
+import agent_kimi  # noqa: E402
+import agent_qwen  # noqa: E402
 import api  # noqa: E402
 
 # api.py knows its agents only through the interface; a test may look behind it.
 api.agent_claude = agent_claude  # type: ignore[attr-defined]
 api.agent_antigravity = agent_antigravity  # type: ignore[attr-defined]
+api.agent_codex = agent_codex  # type: ignore[attr-defined]
+api.agent_kimi = agent_kimi  # type: ignore[attr-defined]
+api.agent_qwen = agent_qwen  # type: ignore[attr-defined]
 
 
 class Response:

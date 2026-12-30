@@ -21,10 +21,7 @@ window.agentWords = {
         "Skills, permissions and updates": "Навыки, разрешения и обновления",
         "Settings": "Настройки",
         "Terminal": "Терминал",
-        "Not signed in yet. Open the": "Вход ещё не выполнен. Откройте",
         "terminal": "терминал",
-        "and run": "и выполните",
-        "to authenticate.": "для входа.",
         "Dismiss this message": "Скрыть это сообщение",
         "Dismiss": "Скрыть",
         "Conversation": "Разговор",
@@ -64,8 +61,8 @@ window.agentWords = {
         "here, or click to choose": "или нажмите, чтобы выбрать",
         "The name comes from": "Название берётся из поля",
         "in the archive's": "в файле",
-        ". Uploading one that is already installed replaces it. Each agent gets a copy of its own, and deleting a skill here deletes it from both.":
-            " внутри архива. Если такой навык уже есть, он будет заменён. Каждый агент получает свою копию, а удаление здесь удаляет навык у обоих.",
+        ". Uploading one that is already installed replaces it. Each agent gets a copy of its own, and deleting a skill here deletes it from all of them.":
+            " внутри архива. Если такой навык уже есть, он будет заменён. Каждый агент получает свою копию, а удаление здесь удаляет навык у всех.",
         "Install skill": "Установить навык",
         "The agent's settings as JSON": "Настройки агента в формате JSON",
         "format": "выровнять",
@@ -83,9 +80,9 @@ window.agentWords = {
             "Агент читает это перед каждым разговором в этом дополнении: правила дома, как вам отвечать, чего не трогать. Обычный текст или Markdown. Файл",
         "in a project folder adds to it rather than replacing it.":
             "в папке проекта дополняет это, а не заменяет.",
-        "The agent's configuration as JSON": "Конфигурация агента в формате JSON",
-        "The agent's own file, MCP servers included. It writes this itself, so saving is refused while it is working, and what you type replaces the file whole.":
-            "Собственный файл агента, в том числе с серверами MCP. Агент пишет его сам, поэтому сохранить его можно, только когда агент не работает; ваш текст заменит файл целиком.",
+        "The agent's configuration": "Конфигурация агента",
+        "The agent's own file. It writes this itself, so saving is refused while it is working, and what you type replaces the file whole.":
+            "Собственный файл агента. Агент пишет его сам, поэтому сохранить его можно, только когда агент не работает; ваш текст заменит файл целиком.",
         "It can hold credentials.": "Здесь могут быть пароли и ключи.",
         "Editing it wrongly can break the sign-in, which the terminal can put back.":
             "Ошибка в файле может сбить вход в аккаунт; войти снова можно в терминале.",
@@ -97,8 +94,8 @@ window.agentWords = {
         "automatic": "автоматически",
         "check now": "проверить",
         "Update": "Обновить",
-        "An update is written to the add-on's own volume, so it outlives a restart, and keeps going if you close this page. Updating is refused while this agent is working, so its program is never swapped out from under a run. The other agent is not held up.":
-            "Обновление хранится в данных дополнения, поэтому переживает перезапуск, и продолжается, если закрыть страницу. Пока агент работает, обновить его нельзя, чтобы не подменить программу на ходу. Второму агенту это не мешает.",
+        "An update is written to the add-on's own volume, so it outlives a restart, and keeps going if you close this page. Updating is refused while this agent is working, so its program is never swapped out from under a run. The other agents are not held up.":
+            "Обновление хранится в данных дополнения, поэтому переживает перезапуск, и продолжается, если закрыть страницу. Пока агент работает, обновить его нельзя, чтобы не подменить программу на ходу. Остальным агентам это не мешает.",
 
         // What the script says.
         "empty": "пустой",
@@ -255,5 +252,50 @@ window.agentWords = {
         "Set in the add-on's configuration.": "Задаётся в настройках дополнения.",
         "Running {binary}": "Программа: {binary}",
         "Not installed yet.": "Ещё не установлен.",
+        "Not signed in yet.":
+            "Вход ещё не выполнен.",
+        "Sign in":
+            "Войти",
+        "It opens the terminal, where the signing in has already begun.":
+            "Откроется терминал, где вход уже начат.",
+        "Agents":
+            "Агенты",
+        "Which agents do you want?":
+            "Какие агенты вам нужны?",
+        "Tick one or several: each is downloaded at once. Then press Sign in beside it. You can come back here at any time.":
+            "Отметьте одного или нескольких: каждый сразу начнёт скачиваться. Потом нажмите рядом с ним «Войти». Вернуться сюда можно в любой момент.",
+        "They work side by side, and none can open another's files. One that is switched off keeps its sign-in, settings and conversations for when it is wanted again.":
+            "Агенты работают одновременно, и ни один не может открыть файлы другого. У выключенного сохраняются вход, настройки и разговоры: они пригодятся, если включить его снова.",
+        "Done":
+            "Готово",
+        "Add an agent…":
+            "Добавить агента…",
+        "Downloading…":
+            "Скачивается…",
+        "Could not be downloaded, and is tried again in a few minutes: {error}":
+            "Не удалось скачать, через несколько минут будет новая попытка: {error}",
+        "Waiting for the download":
+            "Ждёт скачивания",
+        "Ready, version {version}":
+            "Готов, версия {version}",
+        "Downloaded; now sign in":
+            "Скачан, осталось войти",
+        "Sign in to {name}":
+            "Войти в {name}",
+        "This agent does not say how much of its plan is used, so nothing stops its work.":
+            "Этот агент не сообщает, сколько израсходовано, поэтому по лимиту его работа не останавливается.",
+        // What each agent says of itself.
+        "Google. A Google account; the free plan will do.":
+            "Google. Нужен аккаунт Google, хватит и бесплатного тарифа.",
+        "Anthropic. A Claude plan or an API key.":
+            "Anthropic. Нужна подписка Claude или ключ API.",
+        "OpenAI. A ChatGPT plan or an API key.":
+            "OpenAI. Нужна подписка ChatGPT или ключ API.",
+        "DeepSeek's models, run by Claude Code. An API key, paid by use.":
+            "Модели DeepSeek, которые запускает Claude Code. Нужен ключ API, оплата по расходу.",
+        "Moonshot AI. A Kimi account with a plan.":
+            "Moonshot AI. Нужен аккаунт Kimi с тарифом.",
+        "Alibaba. A Qwen plan, or an API key of any service like OpenAI's.":
+            "Alibaba. Нужен тариф Qwen или ключ API любого сервиса, совместимого с OpenAI.",
     },
 };

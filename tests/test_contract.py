@@ -3,7 +3,6 @@
 Nothing here names an agent: one more in agents.AGENTS is one more run of these.
 """
 
-import importlib
 import json
 import re
 import threading
@@ -106,7 +105,12 @@ def test_a_conversation_nobody_knows_fails_and_opens_no_other(client, name):
 
 def test_compact_typed_as_a_prompt_is_the_command(client, name):
     first = run(client, name, chat=True, source="bot")
-    done = run(client, name, chat=True, source="bot", resume=first["session_id"], prompt="/compact")
+    asked = {"chat": True, "source": "bot", "resume": first["session_id"], "prompt": "/compact"}
+    if "compact" not in agents.AGENTS[name].COMMANDS:
+        refused = client.send_json("POST", "/jobs", {"agent": name, "start": True, **asked})
+        assert refused.status == 400 and "has no command 'compact'" in refused.json["error"]
+        return
+    done = run(client, name, **asked)
 
     assert (done["status"], done["command"]) == ("done", "compact")
 
@@ -120,7 +124,7 @@ def test_a_full_week_looks_the_same_whoever_is_working(
     wait_until(lambda: client.get(f"/jobs/{job['id']}").json["status"] == "running")
     soon = (addon.datetime.now(addon.UTC) + addon.timedelta(hours=1)).isoformat()
     monkeypatch.setattr(
-        importlib.import_module(f"agent_{name}"),
+        agents.AGENTS[name]._module,
         "read_windows",
         lambda: {"session": None, "week": {"percent": 99.5, "resets_at": soon}},
     )
@@ -151,7 +155,7 @@ def test_a_week_that_is_days_away_holds_nothing_and_queues_nothing(
     before = len(client.get("/jobs").json["jobs"])
     far = (addon.datetime.now(addon.UTC) + addon.timedelta(days=5)).isoformat()
     monkeypatch.setattr(
-        importlib.import_module(f"agent_{name}"),
+        agents.AGENTS[name]._module,
         "read_windows",
         lambda: {"session": None, "week": {"percent": 99.5, "resets_at": far}},
     )
@@ -170,9 +174,7 @@ def test_a_week_that_is_days_away_holds_nothing_and_queues_nothing(
 
 def test_limits_are_read_as_soon_as_somebody_signs_in(addon, client, name, monkeypatch):
     windows = {"reason": "not signed in"}
-    monkeypatch.setattr(
-        importlib.import_module(f"agent_{name}"), "read_windows", lambda: dict(windows)
-    )
+    monkeypatch.setattr(agents.AGENTS[name]._module, "read_windows", lambda: dict(windows))
     addon.USAGE_CACHE[name].update(checked_at=float("-inf"), value=None)
     addon.USAGE_BACKOFF[name] = 0.0
     assert client.get(f"/usage?agent={name}").json["reason"] == "not signed in"
@@ -215,9 +217,11 @@ def test_choices_are_offered_and_anything_else_is_refused(client, name):
 
 def test_settings_files_and_mcp_have_the_same_routes(client, name):
     asked = f"?agent={name}"
-    settings = client.get(f"/settings{asked}").json["settings"]
-
-    assert client.send_json("PUT", f"/settings{asked}", settings).status == 200
+    settings = client.get(f"/settings{asked}")
+    if client.get(f"/health{asked}").json["has_settings"]:
+        assert client.send_json("PUT", f"/settings{asked}", settings.json["settings"]).status == 200
+    else:
+        assert settings.status == client.send_json("PUT", f"/settings{asked}", {}).status == 404
     assert {each["key"] for each in client.get(f"/files{asked}").json["files"]} == {
         "config",
         "memory",
@@ -245,6 +249,8 @@ def test_a_skill_goes_to_every_agent_or_to_the_one_named(client, name):
 
 def test_first_start_defaults_are_written_once(name):
     agent = agents.AGENTS[name]
+    if agent.SETTINGS_PATH is None:
+        return
     kept = agent.SETTINGS_PATH.read_text() if agent.SETTINGS_PATH.exists() else None
     agent.SETTINGS_PATH.unlink(missing_ok=True)
 
@@ -339,7 +345,7 @@ def test_an_agent_is_started_without_the_add_on_s_tokens():
 @pytest.fixture
 def aged(monkeypatch, name):
     """Makes conversations look as if nobody had carried them on for that many days."""
-    module = importlib.import_module(f"agent_{name}")
+    module = agents.AGENTS[name]._module
     real, ages = module.session_stamp, {}
 
     def stamp(session):

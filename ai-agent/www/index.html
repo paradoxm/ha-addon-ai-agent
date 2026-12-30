@@ -38,7 +38,8 @@
     <div class="masthead__tools" id="tools">
     <dl class="readout">
       <div><dt>version</dt><dd id="r-version">—</dd></div>
-      <div><dt>account</dt><dd id="r-login">—</dd></div>
+      <div><dt>account</dt><dd><span id="r-login">—</span>
+        <a class="readout__act" href="terminal/claude/?arg=sign-in" data-sign-in target="_blank" rel="noopener" id="sign-in" hidden>Sign in</a></dd></div>
       <div><dt>skills</dt><dd id="r-skills">—</dd></div>
       <div><dt>queue</dt><dd id="r-queue">—</dd></div>
       <div><dt>updates</dt><dd id="r-updates">—</dd></div>
@@ -70,8 +71,9 @@
 </header>
 
 <p class="banner" id="login-banner" role="status" hidden>
-  Not signed in yet. Open the <a href="terminal/claude/" data-terminal target="_blank" rel="noopener">terminal</a>
-  and run <code id="hint-sign-in"></code> to authenticate.
+  Not signed in yet.
+  <a class="action" href="terminal/claude/?arg=sign-in" data-sign-in target="_blank" rel="noopener">Sign in</a>
+  It opens the terminal, where the signing in has already begun.
 </p>
 
 <p class="banner banner--error" id="limits-banner" role="alert" hidden></p>
@@ -191,6 +193,8 @@
     <div class="tabs" role="tablist">
       <button class="tab is-active" id="tab-usage" role="tab" aria-selected="true"
               aria-controls="pane-usage">Usage</button>
+      <button class="tab" id="tab-agents" role="tab" aria-selected="false"
+              aria-controls="pane-agents">Agents</button>
       <button class="tab" id="tab-skills" role="tab" aria-selected="false"
               aria-controls="pane-skills">Skills</button>
       <button class="tab" id="tab-permissions" role="tab" aria-selected="false"
@@ -203,6 +207,25 @@
               aria-controls="pane-config">Config</button>
       <button class="tab" id="tab-updates" role="tab" aria-selected="false"
               aria-controls="pane-updates">Updates</button>
+    </div>
+
+    <div class="pane" id="pane-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+      <div id="agents-welcome" hidden>
+        <h3 class="agents__welcome">Which agents do you want?</h3>
+        <p class="hint">
+          Tick one or several: each is downloaded at once. Then press Sign in beside it.
+          You can come back here at any time.
+        </p>
+      </div>
+      <div id="agents-list"></div>
+      <p class="hint" id="agents-status"></p>
+      <p class="hint">
+        They work side by side, and none can open another's files. One that is switched
+        off keeps its sign-in, settings and conversations for when it is wanted again.
+      </p>
+      <div class="pane__actions">
+        <button class="solid solid--inline" id="agents-done">Done</button>
+      </div>
     </div>
 
     <div class="pane" id="pane-skills" role="tabpanel" aria-labelledby="tab-skills" hidden>
@@ -229,7 +252,7 @@
       <p class="hint">
         The name comes from <code>name:</code> in the archive's <code>SKILL.md</code>.
         Uploading one that is already installed replaces it. Each agent gets a copy of its
-        own, and deleting a skill here deletes it from both.
+        own, and deleting a skill here deletes it from all of them.
       </p>
 
       <button class="solid" id="upload" disabled>Install skill</button>
@@ -283,7 +306,7 @@
     <div class="pane" id="pane-config" role="tabpanel" aria-labelledby="tab-config" hidden>
       <p class="hint" id="config-path"></p>
       <textarea id="config-text" class="editor" spellcheck="false"
-                aria-label="The agent's configuration as JSON"></textarea>
+                aria-label="The agent's configuration"></textarea>
       <p class="hint" id="config-status"></p>
       <div class="pane__actions">
         <button class="ghost" id="config-format">format</button>
@@ -291,7 +314,7 @@
         <button class="solid solid--inline" id="config-save">Save</button>
       </div>
       <p class="hint">
-        The agent's own file, MCP servers included. It writes this itself, so saving is
+        The agent's own file. It writes this itself, so saving is
         refused while it is working, and what you type replaces the file whole.
         <b>It can hold credentials.</b> Editing it wrongly can break the sign-in, which
         the terminal can put back.
@@ -354,8 +377,8 @@
       <p class="hint">
         An update is written to the add-on's own volume, so it outlives a restart, and
         keeps going if you close this page. Updating is refused while this agent is
-        working, so its program is never swapped out from under a run. The other agent
-        is not held up.
+        working, so its program is never swapped out from under a run. The other agents
+        are not held up.
       </p>
     </div>
   </div>

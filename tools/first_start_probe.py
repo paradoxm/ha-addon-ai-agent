@@ -16,7 +16,13 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-OPTIONS = {"auto_update": False, "guard_limits": False}
+# Saved before the options had sections, as an update finds them.
+OLD = {"auto_update": False, "guard_limits": False}
+OPTIONS = {"auto_update": False, "limits": {"guard_limits": False}}
+SCHEMA = [
+    {"name": "auto_update"},
+    {"name": "limits", "type": "schema", "schema": [{"name": "guard_limits"}]},
+]
 saved: dict = {}
 
 
@@ -27,10 +33,11 @@ class Supervisor(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps({"result": "ok", "data": data}).encode())
 
     def do_GET(self) -> None:
-        self.answer({"options": OPTIONS})
+        self.answer({"options": saved or OLD, "schema": SCHEMA})
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        saved.clear()
         saved.update(json.loads(body)["options"])
         self.answer({})
 
@@ -50,7 +57,7 @@ def health(token: str) -> int:
 
 def main() -> None:
     Path("/data").mkdir(exist_ok=True)
-    Path("/data/options.json").write_text(json.dumps(OPTIONS))
+    Path("/data/options.json").write_text(json.dumps({"auto_update": False}))
     server = HTTPServer(("127.0.0.1", 80), Supervisor)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     subprocess.Popen(["/run.sh"])
@@ -62,7 +69,7 @@ def main() -> None:
     found = (health(token), health("nobody"), {**saved, "api_token": ""})
     if not token or found != (200, 401, {**OPTIONS, "api_token": ""}):
         raise SystemExit(f"FAIL first start: {found}, token {'made' if token else 'missing'}")
-    print("ok   first start: a token is made, saved and accepted")
+    print("ok   first start: old options are moved, and a token is made, saved and accepted")
 
 
 if __name__ == "__main__":

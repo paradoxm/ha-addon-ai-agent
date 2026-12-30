@@ -269,6 +269,21 @@ test("an agent without efforts, settings, limits or compacting shows none of the
     page.close();
 });
 
+test("an agent paid by use shows what is left on its balance", async () => {
+    const usage = { ...USAGE, available: false, session: null, week: null, code: "no_allowance" };
+    let balance = [{ currency: "USD", topped_up: "2.95", granted: "0.00" }, { currency: "CNY", topped_up: "0.00", granted: "1.50" }];
+    const page = await boot({ "usage": () => ({ ...usage, balance }) });
+    await page.click(page.id("settings-open"));
+
+    assert.match(page.text("#usage-note"), /^Left on the balance: US\$2\.95\. Given by the service, besides: CN¥1\.50\./);
+    assert.equal(page.id("usage-week").hidden, true);
+
+    balance = [];
+    await page.click(page.id("usage-refresh"));
+    assert.match(page.text("#usage-note"), /^Left on the balance: 0\. This agent is paid by use/);
+    page.close();
+});
+
 test("a file in TOML is saved without being taken for JSON", async () => {
     const page = await boot({
         "files/config": () => ({ text: 'model = "x"', path: "config.toml", exists: true, kind: "toml" }),

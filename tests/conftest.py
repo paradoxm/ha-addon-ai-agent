@@ -71,6 +71,7 @@ sys.path.insert(0, str(ADDON_DIR))
 import agent_antigravity  # noqa: E402  the environment above has to be in place first
 import agent_claude  # noqa: E402
 import agent_codex  # noqa: E402
+import agent_deepseek  # noqa: E402
 import agent_kimi  # noqa: E402
 import agent_qwen  # noqa: E402
 import api  # noqa: E402
@@ -165,6 +166,11 @@ def tar_skill(*, name=None, description="a stub skill", extra_files=None) -> byt
             entry.size = len(payload)
             archive.addfile(entry, io.BytesIO(payload))
     return buffer.getvalue()
+
+
+# No test asks the real one: nothing listens there.
+agent_deepseek.KEY_BALANCE_URL = "http://127.0.0.1:9/key"
+agent_deepseek.ACCOUNT_BALANCE_URL = "http://127.0.0.1:9/account"
 
 
 @pytest.fixture(scope="session")

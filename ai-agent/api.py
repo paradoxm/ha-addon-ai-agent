@@ -1847,6 +1847,8 @@ def renew_usage(agent: str) -> dict:
         answer["reason"] = found.get("reason") or "no windows reported"
         if found.get("code"):
             answer["code"] = found["code"]
+        if "balance" in found:
+            answer["balance"] = found["balance"]
         if found.get("wait"):
             USAGE_BACKOFF[agent] = time.monotonic() + found["wait"]
             answer["retry_at"] = (datetime.now(UTC) + timedelta(seconds=found["wait"])).isoformat()

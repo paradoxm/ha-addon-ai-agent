@@ -9,12 +9,15 @@ import json
 import re
 import shutil
 import subprocess
+import urllib.request
 from datetime import UTC, datetime
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Any
 
 from agent_defaults import (
     COMMANDS,
+    NO_ALLOWANCE,
     PERMISSION_ALIASES,
     SPAWN_LOCK,
     UPDATE_CHANNEL,
@@ -24,7 +27,6 @@ from agent_defaults import (
     message_line,
     message_sign,
     must_be_signed_in,
-    read_windows,
     refresh_plugins,
     takes_messages,
     tool_names,
@@ -63,7 +65,6 @@ __all__ = [
     "keep_the_sign_in_warm",
     "message_line",
     "message_sign",
-    "read_windows",
     "refresh_plugins",
     "takes_messages",
 ]
@@ -82,6 +83,9 @@ KEY_PATH = STATE / ".env"
 # Where dsh keeps the account it is signed in with, and the name it has there.
 ACCOUNT_PATH = STATE / ".credentials.yaml"
 ACCOUNT_RECORD = "deepseek-account-platform/default"
+# What is left to spend: for a key as its documentation says, for an account as dsh asks.
+KEY_BALANCE_URL = "https://api.deepseek.com/user/balance"
+ACCOUNT_BALANCE_URL = "https://platform.deepseek.com/api/v0/users/get_user_summary"
 # Not dsh's own folder: it compresses what it keeps there, and takes no mixture.
 SESSIONS = STATE / "ai-agent-sessions"
 MCP_CONFIG_PATH = STATE / "mcp.json"
@@ -431,6 +435,55 @@ def has_account() -> bool:
 
 def signed_in(force: bool = False) -> bool:
     return has_account() or KEY_PATH.is_file()
+
+
+def ask_for_balance(url: str, header: str, secret: str) -> dict:
+    request = urllib.request.Request(  # noqa: S310 - the module's own
+        url, headers={header: secret, "User-Agent": "ai-agent-addon"}
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 - the same
+        return json.loads(response.read())
+
+
+def read_balance() -> list[dict]:
+    """What is left in each currency, of what was paid in and of what DeepSeek gave."""
+    if has_account():
+        record = ACCOUNT_PATH.read_text().split(f"{ACCOUNT_RECORD}:", 1)[1]
+        token = re.findall(r"^ +token: *[\"']?([^\s\"']+)", record, re.MULTILINE)[0]
+        answer = ask_for_balance(ACCOUNT_BALANCE_URL, "x-dsh-auth-token", token)
+        wallets = answer["data"]["biz_data"]
+        parts = [
+            ("topped_up", each["currency"], each["balance"]) for each in wallets["normal_wallets"]
+        ]
+        parts += [
+            ("granted", each["currency"], each["balance"]) for each in wallets["bonus_wallets"]
+        ]
+    else:
+        key = KEY_PATH.read_text().split("DEEPSEEK_API_KEY=", 1)[1].split()[0]
+        answer = ask_for_balance(KEY_BALANCE_URL, "Authorization", f"Bearer {key}")
+        parts = [
+            (part, each["currency"], each[f"{part}_balance"])
+            for each in answer["balance_infos"]
+            for part in ("topped_up", "granted")
+        ]
+    left: dict[str, dict] = {}
+    for part, currency, amount in parts:
+        row = left.setdefault(
+            currency, {"currency": currency, "topped_up": "0.00", "granted": "0.00"}
+        )
+        # Down, as its own site does: nobody is told of a cent that is not there.
+        row[part] = str(Decimal(amount).quantize(Decimal("0.01"), ROUND_DOWN))
+    return list(left.values())
+
+
+def read_windows() -> dict:
+    """There are none: it is paid by use, and what there is to know is what is left."""
+    try:
+        return {**NO_ALLOWANCE, "balance": read_balance()}
+    except (OSError, ArithmeticError, LookupError, TypeError, ValueError) as exc:
+        # The address may be in the reason, and what was sent to it never is.
+        print(f"[api] {NAME} balance not read: {type(exc).__name__}", flush=True)
+        return NO_ALLOWANCE
 
 
 # --------------------------------------------------------------------------- #

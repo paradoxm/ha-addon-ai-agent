@@ -164,7 +164,7 @@ agent on show:
 
 - **Agents** — which agents there are, and how to sign in to each.
 - **Usage** — the windows of the plan's allowance: five hours and a week for Claude Code and
-  Codex, or 30 days for Codex on a free plan; a week for Antigravity. Qwen Code, Kimi Code and DeepSeek do not say. What is used, when it comes back, and the figure it stops at,
+  Codex, or 30 days for Codex on a free plan; a week for Antigravity. Qwen Code and Kimi Code do not say, and DeepSeek has a balance instead. What is used, when it comes back, and the figure it stops at,
   marked on the bar. Green, amber past 70 per cent, red past 90 — and red for the window
   that is holding work up, whatever figure that is at.
 - **Skills** — everything below.
@@ -440,7 +440,7 @@ answers `503` and says so.
 | `POST` | `/jobs/<id>/cancel` | Stop a run, or drop it from the queue |
 | `POST` | `/jobs/<id>/pause` | Freeze the run and its subagents. Spends nothing, loses nothing, and the timeout stops counting |
 | `POST` | `/jobs/<id>/resume` | Let it carry on |
-| `GET` | `/usage` | How much of the plan's allowance is gone (`session` is `null` where there is no such window; `available: false` with the code `no_allowance` for an agent that does not say), when each resets (`week` has `days` when it is longer than one, as on a free plan of ChatGPT), and whether that is `enough` to work on — each window against its own figure, `session_threshold` and `week_threshold` |
+| `GET` | `/usage` | How much of the plan's allowance is gone (`session` is `null` where there is no such window; `available: false` with the code `no_allowance` for an agent that does not say, with the `balance` of DeepSeek: `currency`, `topped_up`, `granted`), when each resets (`week` has `days` when it is longer than one, as on a free plan of ChatGPT), and whether that is `enough` to work on — each window against its own figure, `session_threshold` and `week_threshold` |
 | `GET` | `/jobs/<id>` | Status, result or error, and produced files. While it runs, also `partial` and `activity`. `?wait=60` answers once the job ends |
 | `GET` | `/jobs/<id>/files/<path>` | Download a produced file |
 | `DELETE` | `/jobs/<id>` | Delete the job and its files |
@@ -566,7 +566,8 @@ Settings shows both windows, when each comes back, and reads them again on reque
 
 Everything above holds for each agent that reports its allowance, against its own account; Codex
 does with a ChatGPT plan, and Antigravity has the weekly window only. Qwen Code, Kimi Code and
-DeepSeek report none, so nothing stops them: watch what DeepSeek spends on its own site. The rest of this section is about Claude Code.
+DeepSeek report none, so nothing stops them. DeepSeek is paid by use, and what is left on its balance
+is shown instead. The rest of this section is about Claude Code.
 
 The reading uses the sign-in from the terminal, and that access token lives about eight
 hours. The CLI renews it while it runs; the add-on keeps it warm all the time — a

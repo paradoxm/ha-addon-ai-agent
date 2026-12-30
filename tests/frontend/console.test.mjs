@@ -10,7 +10,8 @@ test("shows what the add-on reports about itself", async () => {
     assert.equal(page.text("#r-version"), "2.1.228");
     assert.equal(page.text("#r-login"), "signed in");
     assert.equal(page.text("#r-updates"), "auto · latest");
-    assert.equal(page.id("login-banner").hidden, true);
+    assert.equal(page.id("composer-sign-in").hidden, true);
+    assert.equal(page.id("send").hidden, false);
 
     page.close();
 });
@@ -27,8 +28,11 @@ test("counts what is queued, the running turn included", async () => {
 test("says so when nobody has signed in yet", async () => {
     const page = await bootConsole({ health: { ...HEALTH, logged_in: false } });
 
-    assert.equal(page.id("login-banner").hidden, false);
-    assert.equal(page.text("#r-login"), "not signed in");
+    // There is nobody to send to, so the button is the thing to do first.
+    assert.equal(page.id("composer-sign-in").hidden, false);
+    assert.equal(page.id("send").hidden, true);
+    assert.equal(page.id("prompt").disabled, true);
+    assert.match(page.id("prompt").placeholder, /Sign in first/);
 
     page.close();
 });

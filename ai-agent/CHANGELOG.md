@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1
+
+- While an agent is being downloaded, the top of the page says so, and moves. It used to say in
+  red that nobody was signed in, when there was nothing to sign in to yet.
+- Until somebody signs in, *Sign in* stands where *Send* does, instead of a message above the
+  conversation.
+
 ## 2.1.0
 
 - **DeepSeek is run by its maker's own program, DeepSeek Harness**, and no longer by a copy of

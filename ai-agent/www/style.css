@@ -242,7 +242,7 @@ code { font-family: var(--mono); color: var(--accent); }
 .readout dd { max-width: 20ch; }
 
 .readout .is-ok { color: var(--ok); }
-.readout .is-bad { color: var(--bad); }
+.readout .is-busy { color: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
 
 .actions {
     align-self: flex-end;
@@ -284,6 +284,26 @@ code { font-family: var(--mono); color: var(--accent); }
 }
 
 .banner--error { border-left-color: var(--bad); color: #eec3b8; }
+
+/* A light running along the edge: how much is left is not known, only that it goes on. */
+.banner--busy { position: relative; overflow: hidden; color: var(--ink); }
+
+/* It says what is under way, and goes when that has ended. */
+.banner--busy .banner__close { display: none; }
+
+.banner--busy::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: run 1.8s ease-in-out infinite;
+}
+
+@keyframes run {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+}
 
 /* One rule for every link on the page rather than one per block: the default blue
    was still turning up inside the settings panes. */
@@ -743,6 +763,8 @@ button { font-family: var(--mono); cursor: pointer; }
     text-transform: uppercase;
     transition: background 0.18s, opacity 0.18s;
 }
+
+a.solid { flex: none; text-align: center; text-decoration: none; }
 
 .solid:hover:not(:disabled) { background: #f0b45a; }
 
@@ -1849,6 +1871,8 @@ button { font-family: var(--mono); cursor: pointer; }
     .reveal,
     .skill__body,
     .progress--busy,
+    .readout .is-busy,
+    .banner--busy::after,
     .pill.is-running,
     .turn__body--working span,
     .caret,

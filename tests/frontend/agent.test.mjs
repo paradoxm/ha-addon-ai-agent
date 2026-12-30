@@ -65,7 +65,7 @@ test("choosing the other agent brings its version, models, modes and sign-in", a
         ["default", "gemini-stub"],
     );
     assert.equal(page.id("mode").value, "accept-edits");
-    assert.equal(page.id("login-banner").hidden, false);
+    assert.equal(page.id("composer-sign-in").hidden, false);
     assert.equal(page.id("sign-in").getAttribute("href"), "terminal/antigravity/?arg=sign-in");
     assert.equal(page.document.documentElement.dataset.agent, "antigravity");
     assert.equal(page.id("prompt").value, "half a thought", "what was being written stays");

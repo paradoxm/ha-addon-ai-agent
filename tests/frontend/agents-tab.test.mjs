@@ -192,12 +192,12 @@ test("a list that cannot be had says so, until it can", async () => {
 test("the one press beside the account opens the sign-in", async () => {
     const page = await boot({ "health": () => ({ ...HEALTH, logged_in: false }) });
 
-    for (const link of [page.id("sign-in"), page.$("#login-banner a")]) {
+    for (const link of [page.id("sign-in"), page.id("composer-sign-in")]) {
         assert.equal(link.getAttribute("href"), "terminal/claude/?arg=sign-in");
     }
     assert.equal(page.id("sign-in").hidden, false);
     assert.equal(page.id("r-login").hidden, true);
-    assert.equal(page.id("login-banner").hidden, false);
+    assert.equal(page.id("composer-sign-in").hidden, false);
     page.close();
 });
 
@@ -205,7 +205,33 @@ test("nobody is asked to sign in to what is not downloaded yet", async () => {
     const page = await boot({ "health": () => ({ ...HEALTH, logged_in: false, version: null }) });
 
     assert.equal(page.id("sign-in").hidden, true);
-    assert.equal(page.id("login-banner").hidden, true);
+    assert.equal(page.id("composer-sign-in").hidden, true);
+    page.close();
+});
+
+test("an agent on its way is shown as coming, and not as a fault", async () => {
+    let health = {
+        ...HEALTH, version: null, logged_in: false, updating: true,
+        update: { status: "running", target: "latest", previous: null, started_at: "2026-08-12T10:00:00+00:00" },
+    };
+    const page = await boot({ "health": () => health });
+
+    assert.equal(page.text("#r-version"), "Downloading…");
+    assert.equal(page.id("r-version").classList.contains("is-busy"), true);
+    assert.equal(page.text("#r-login"), "after the download");
+    assert.match(page.text("#update-text"), /a minute or two/);
+    assert.equal(page.id("send").hidden, true);
+    assert.match(page.id("prompt").placeholder, /after it is downloaded/);
+    assert.equal(page.id("update-banner").classList.contains("banner--busy"), true);
+
+    health = { ...HEALTH, logged_in: false };
+    Object.defineProperty(page.document, "visibilityState", { value: "visible" });
+    page.document.dispatchEvent(new page.window.Event("visibilitychange"));
+    await page.settle();
+
+    assert.equal(page.id("r-version").classList.contains("is-busy"), false);
+    assert.equal(page.id("update-banner").classList.contains("banner--busy"), false);
+    assert.equal(page.id("sign-in").hidden, false);
     page.close();
 });
 
@@ -220,6 +246,8 @@ test("coming back from the terminal shows at once that the sign-in worked", asyn
 
     assert.equal(page.id("sign-in").hidden, true);
     assert.equal(page.text("#r-login"), "signed in");
+    assert.equal(page.id("prompt").disabled, false);
+    assert.match(page.id("prompt").placeholder, /Message the agent/);
     page.close();
 });
 

@@ -176,11 +176,16 @@ test("switching off the agent on show shows one that is on", async () => {
     page.close();
 });
 
-test("a list that cannot be had says so", async () => {
-    const page = await boot({ "agents": () => new Error("gone") });
+test("a list that cannot be had says so, until it can", async () => {
+    const page = await boot();
+    const { agents } = page.routes;
+    page.routes.agents = () => new Error("gone");
     await page.openTab();
+    assert.match(page.text("#agents-status"), /Cannot reach the add-on API: gone/);
 
-    assert.match(page.text("#agents-status"), /gone/);
+    page.routes.agents = agents;
+    await page.tick(3200);
+    assert.equal(page.text("#agents-status"), "");
     page.close();
 });
 

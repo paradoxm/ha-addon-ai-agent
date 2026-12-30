@@ -3,6 +3,8 @@
    Deliberately no webfonts — an add-on has to render with no internet. */
 
 :root {
+    color-scheme: dark;
+    scrollbar-color: var(--rule-bright) transparent;
     --ground: #16120f;
     --panel: #1d1815;
     --panel-lift: #241e19;

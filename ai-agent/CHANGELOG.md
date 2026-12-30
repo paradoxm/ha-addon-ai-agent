@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2
+
+- Fixed: Qwen Code could not be downloaded on some networks ("Standalone archive not found").
+- Fixed: a message about a lost connection stayed in *Settings → Agents* after it was back, and
+  an installer's error was shown with the codes of its colours.
+- Scroll bars are dark, like the rest of the console.
+
 ## 2.0.1
 
 - The lists of agents, models, efforts and modes look like the rest of the console, with each

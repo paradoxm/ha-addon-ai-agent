@@ -446,6 +446,23 @@ def test_codex_tells_how_much_of_the_plan_is_gone():
     assert windows["week"] == {"percent": 40.0, "resets_at": None}
 
 
+def test_a_free_plan_of_codex_is_counted_by_the_month(monkeypatch):
+    def limits(*windows):
+        first, second = (
+            each and {"usedPercent": each[0], "windowDurationMins": each[1], "resetsAt": None}
+            for each in windows
+        )
+        answer = {"rateLimits": {"primary": first, "secondary": second}}
+        monkeypatch.setattr(CODEX, "ask_server", lambda _method: answer)
+        return CODEX.read_windows()
+
+    month = {"percent": 16.0, "resets_at": None, "days": 30}
+    assert limits((16, 43200), None) == {"session": None, "week": month}
+    # Of two long ones, the one there is less left of.
+    assert limits((5, 10080), (16, 43200))["week"] == month
+    assert limits((16, 43200), (5, 10080))["week"] == month
+
+
 @pytest.mark.parametrize(
     ("said", "reason"),
     [

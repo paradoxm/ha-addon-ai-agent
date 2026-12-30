@@ -559,7 +559,9 @@
             els.limitsBanner.hidden = !held;
             if (held) {
                 els.limitsBanner.textContent = [
-                    worst.kind === "week"
+                    worst.days
+                        ? tr("Work is held: the {days}-day allowance is {percent}% used and this add-on stops at {threshold}%.", worst)
+                    : worst.kind === "week"
                         ? tr("Work is held: the weekly allowance is {percent}% used and this add-on stops at {threshold}%.", worst)
                         : tr("Work is held: the five-hour allowance is {percent}% used and this add-on stops at {threshold}%.", worst),
                     worst.resets_at && tr("It resets {when}.", { when: untilWhen(worst.resets_at) }),
@@ -2007,9 +2009,12 @@
             const checked = new Date(usage.checked_at);
             els.usageChecked.textContent = Number.isNaN(checked.getTime())
                 ? "" : tr("Last read {when}", { when: checked.toLocaleTimeString(CLOCK, { timeZone: houseZone }) });
+            const days = usage.week?.days;
+            $("usage-week-name").textContent = days ? tr("{days} days", { days }) : tr("This week");
             const figures = { session: Number(stops.session) || 100, week: Number(stops.week) || 100 };
             let rule = "";
-            if (usage.session && usage.week) {
+            if (days) rule = tr("Work stops at {week}% of the {days}-day allowance.", { ...figures, days });
+            else if (usage.session && usage.week) {
                 rule = tr("Work stops at {session}% of the five-hour window or {week}% of the week — whichever comes first.", figures);
             } else if (usage.week) rule = tr("Work stops at {week}% of the week.", figures);
             else if (usage.session) rule = tr("Work stops at {session}% of the five-hour window.", figures);

@@ -88,6 +88,21 @@ test("only the limits an agent has are shown", async () => {
     page.close();
 });
 
+test("an allowance for longer than a week is called by its length", async () => {
+    const week = { percent: 99, resets_at: "2027-01-25T21:28:53+00:00", threshold: 98, days: 30 };
+    const usage = {
+        available: true, acting: true, enough: false, session: null, week,
+        thresholds: { session: 75, week: 98 }, worst: { kind: "week", ...week },
+    };
+    const page = await bootBoth({ usage: () => usage });
+    await page.click(page.id("settings-open"));
+
+    assert.equal(page.text("#usage-week-name"), "30 days");
+    assert.match(page.text("#usage-rule"), /^Work stops at 98% of the 30-day allowance\./);
+    assert.match(page.text("#limits-banner"), /the 30-day allowance is 99% used/);
+    page.close();
+});
+
 test("a message and every setting go to the agent on show", async () => {
     const page = await bootBoth({ "files/memory": () => ({ text: "", path: "x", exists: true }) });
     await page.pickAgent("antigravity");

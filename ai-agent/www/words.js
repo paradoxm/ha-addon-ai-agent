@@ -92,6 +92,11 @@ window.agentWords = {
             "Ошибка в файле может сбить вход в аккаунт; войти снова можно в терминале.",
         "Five hours": "Пять часов",
         "This week": "Эта неделя",
+        "{days} days": "Лимит на {days} дн.",
+        "Work stops at {week}% of the {days}-day allowance.":
+            "Работа остановится на {week}% лимита на {days} дн.",
+        "Work is held: the {days}-day allowance is {percent}% used and this add-on stops at {threshold}%.":
+            "Работа приостановлена: лимит на {days} дн. израсходован на {percent}%, а дополнение останавливается на {threshold}%.",
         "installed": "установлена",
         "available": "доступна",
         "channel": "канал",

@@ -40,6 +40,10 @@ window.agentWords = {
         "compact": "сжать",
         "Message the agent — Enter sends, Shift+Enter for a new line":
             "Сообщение агенту. Shift+Enter — новая строка",
+        "Sign in first, in the terminal that opens":
+            "Сначала войдите: терминал откроется сам",
+        "You can write to the agent after it is downloaded":
+            "Писать агенту можно будет, когда он скачается",
         "Send": "Отправить",
         "Close": "Закрыть",
         "Filter by title or first message": "Поиск по названию или первому сообщению",
@@ -110,6 +114,9 @@ window.agentWords = {
         "no detail given": "подробностей нет",
         "Installing {target}. Started {when} — this keeps running if you close the page.":
             "Устанавливается {target}. Начато {when}; страницу можно закрыть, установка продолжится.",
+        "Downloading: a minute or two, and it can be used. This keeps running if you close the page.":
+            "Скачивается: минута-две, и им можно пользоваться. Страницу можно закрыть, скачивание продолжится.",
+        "after the download": "после скачивания",
         "Last attempt failed: {error}": "Последняя попытка не удалась: {error}",
         "Last attempt interrupted: {error}": "Последняя попытка прервана: {error}",
         "Updated {previous} → {installed} at {when}.": "Обновлено {previous} → {installed}, {when}.",
@@ -136,7 +143,6 @@ window.agentWords = {
         "A new turn is refused, and one already going is frozen where it stands.":
             "Новые запросы отклоняются, а начатая работа заморожена.",
         "signed in": "вход выполнен",
-        "not signed in": "вход не выполнен",
         "auto · {update_channel}": "авто · {update_channel}",
         "manual": "вручную",
         "Last checked {when}": "Последняя проверка: {when}",
@@ -252,12 +258,8 @@ window.agentWords = {
         "Set in the add-on's configuration.": "Задаётся в настройках дополнения.",
         "Running {binary}": "Программа: {binary}",
         "Not installed yet.": "Ещё не установлен.",
-        "Not signed in yet.":
-            "Вход ещё не выполнен.",
         "Sign in":
             "Войти",
-        "It opens the terminal, where the signing in has already begun.":
-            "Откроется терминал, где вход уже начат.",
         "Agents":
             "Агенты",
         "Which agents do you want?":

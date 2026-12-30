@@ -71,7 +71,6 @@
         tools: $("tools"),
         newChat: $("new-chat"),
         history: $("history"),
-        loginBanner: $("login-banner"),
         errorBanner: $("error-banner"),
         limitsBanner: $("limits-banner"),
         updateBanner: $("update-banner"),
@@ -96,6 +95,7 @@
         composer: $("composer"),
         prompt: $("prompt"),
         send: $("send"),
+        composerSignIn: $("composer-sign-in"),
         model: $("model"),
         effort: $("effort"),
         mode: $("mode"),
@@ -402,9 +402,12 @@
     // One sentence about the last or current install, used by both the banner and the
     // updates tab so the two cannot tell different stories.
     function updateStory(state) {
+        if (state.status === "running" && !state.previous) {
+            return tr("Downloading: a minute or two, and it can be used. This keeps running if you close the page.");
+        }
         if (state.status === "running") {
             return tr("Installing {target}. Started {when} — this keeps running if you close the page.", {
-                target: state.previous ? `${state.previous} → ${state.target}` : state.target,
+                target: `${state.previous} → ${state.target}`,
                 when: formatDate(state.started_at),
             });
         }
@@ -432,6 +435,7 @@
     function renderUpdateBanner(health, state) {
         const banner = els.updateBanner;
         banner.classList.remove("banner--error");
+        banner.classList.toggle("banner--busy", state.status === "running");
 
         if (state.status === "running") {
             els.updateText.textContent = updateStory(state);
@@ -570,6 +574,17 @@
         }
     }
 
+    // What was written stays there; it just cannot be sent to nobody.
+    function renderComposer(health, canSignIn) {
+        const ready = Boolean(health.version) && health.logged_in;
+        els.prompt.disabled = !ready;
+        els.send.hidden = !ready;
+        els.composerSignIn.hidden = !canSignIn;
+        if (ready) els.prompt.placeholder = tr("Message the agent — Enter sends, Shift+Enter for a new line");
+        else if (canSignIn) els.prompt.placeholder = tr("Sign in first, in the terminal that opens");
+        else els.prompt.placeholder = tr("You can write to the agent after it is downloaded");
+    }
+
     async function loadHealth() {
         if (!agent) return;
         try {
@@ -579,12 +594,14 @@
             renderAgents(health);
             refreshLimits();
             buildControls(health);
-            els.version.textContent = health.version || tr("not installed");
+            const downloading = health.updating && !health.version;
+            els.version.textContent = health.version || (downloading ? tr("Downloading…") : tr("not installed"));
+            els.version.classList.toggle("is-busy", downloading);
             els.version.title = els.version.textContent;
-            els.login.textContent = health.logged_in ? tr("signed in") : tr("not signed in");
-            els.login.className = health.logged_in ? "is-ok" : "is-bad";
             // There is nothing to sign in to before the download has ended.
             const canSignIn = Boolean(health.version) && !health.logged_in;
+            els.login.textContent = health.logged_in ? tr("signed in") : tr("after the download");
+            els.login.className = health.logged_in ? "is-ok" : "";
             els.login.hidden = canSignIn;
             els.signIn.hidden = !canSignIn;
             els.skills.textContent = health.skills;
@@ -606,7 +623,7 @@
             els.updates.title = checked
                 ? tr("Last checked {when}", { when: formatDate(checked) })
                 : tr("Not checked yet this run");
-            els.loginBanner.hidden = !canSignIn;
+            renderComposer(health, canSignIn);
             agentsChosen = health.agents_chosen;
             if (!agentsChosen && !agentsAsked) openAgents();
 

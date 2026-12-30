@@ -70,12 +70,6 @@
   </div>
 </header>
 
-<p class="banner" id="login-banner" role="status" hidden>
-  Not signed in yet.
-  <a class="action" href="terminal/claude/?arg=sign-in" data-sign-in target="_blank" rel="noopener">Sign in</a>
-  It opens the terminal, where the signing in has already begun.
-</p>
-
 <p class="banner banner--error" id="limits-banner" role="alert" hidden></p>
 <p class="banner banner--error" id="error-banner" role="alert" hidden></p>
 
@@ -148,6 +142,8 @@
       <textarea id="prompt" class="prompt" rows="2"
                 placeholder="Message the agent — Enter sends, Shift+Enter for a new line"></textarea>
       <button class="solid solid--inline" id="send" type="submit">Send</button>
+      <a class="solid solid--inline" id="composer-sign-in" href="terminal/claude/?arg=sign-in"
+         data-sign-in target="_blank" rel="noopener" hidden>Sign in</a>
     </form>
   </section>
 

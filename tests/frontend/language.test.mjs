@@ -68,8 +68,6 @@ test("a Russian browser gets the page and what the script says in Russian", asyn
     assert.equal(page.text("#send"), "Отправить");
     assert.equal(page.text("#r-login"), "вход выполнен");
     assert.match(page.id("prompt").placeholder, /Сообщение агенту/);
-    // What is typed around a link keeps its place, and the link its address.
-    assert.match(page.text("#login-banner").replace(/\s+/g, " "), /Вход ещё не выполнен\. Войти Откроется терминал/);
     page.close();
 });
 

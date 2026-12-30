@@ -4,6 +4,7 @@ import json
 import threading
 import time
 
+import common
 import pytest
 
 
@@ -244,13 +245,13 @@ def test_something_kept_aside_that_is_not_a_definition_is_ignored(addon, client)
     ],
 )
 def test_the_transport_is_read_from_the_definition(addon, definition, expected):
-    assert addon.agent_claude.mcp_transport(definition) == expected
+    assert common.mcp_transport(definition) == expected
 
 
 def test_a_very_long_command_is_cut_to_something_a_row_can_hold(addon):
     definition = {"command": "npx", "args": ["x" * 500]}
 
-    assert len(addon.agent_claude.mcp_summary(definition)) == 200
+    assert len(common.mcp_summary(definition)) == 200
 
 
 @pytest.mark.parametrize(
@@ -263,7 +264,7 @@ def test_a_very_long_command_is_cut_to_something_a_row_can_hold(addon):
     ],
 )
 def test_a_key_among_the_arguments_is_not_shown(addon, args, shown):
-    assert addon.agent_claude.mcp_summary({"command": "npx", "args": args}) == shown
+    assert common.mcp_summary({"command": "npx", "args": args}) == shown
 
 
 def test_two_servers_switched_at_once_both_keep_their_settings(addon, client, monkeypatch):

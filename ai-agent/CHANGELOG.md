@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1
+
+- Nothing new to see: the same add-on in less code.
+
 ## 2.3.0
 
 - **Settings → Usage** shows what is left on the balance of DeepSeek, topped up and given, and

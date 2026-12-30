@@ -25,6 +25,7 @@ from agent_defaults import (
     message_line,
     message_sign,
     must_be_signed_in,
+    must_have_model,
     read_windows,
     refresh_plugins,
     takes_messages,
@@ -32,7 +33,6 @@ from agent_defaults import (
 )
 from common import (
     ACTIVITY_KEPT,
-    MAX_NOTICE_CHARS,
     MAX_RESULT_CHARS,
     NO_MODEL,
     NOTICES_KEPT,
@@ -40,11 +40,11 @@ from common import (
     SESSION_ID,
     SKILL_IN_WORDS,
     Account,
-    ApiError,
     Chats,
     McpFile,
     as_it_was_written,
     cached_version,
+    error_notice,
     github_release,
     install_release,
     read_lines,
@@ -127,16 +127,12 @@ def models() -> list[str]:
 def check_job(job: dict) -> None:
     tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
-    model = job.get("model") or NO_MODEL
-    if model not in models():
-        raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(models())}")
+    must_have_model(NAME, job.get("model"), models())
 
 
 def prepare() -> None:
     SKILLS_DIR.mkdir(parents=True, exist_ok=True)
-    memory = EDITABLE_FILES["memory"]["path"]
-    if not memory.exists():
-        memory.write_text(ACCOUNT.note_for_the_agent())
+    ACCOUNT.begin_memory(EDITABLE_FILES["memory"]["path"])
 
 
 def agent_file(job: dict) -> Path:
@@ -172,8 +168,7 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
 
 def after_turn(job: dict, workdir: Path) -> None:
     agent_file(job).unlink(missing_ok=True)
-    if job.get("chat") and job.get("session_id"):
-        CHATS.note(job["session_id"])
+    CHATS.note_turn(job)
 
 
 def messages(bookkeeping: Path) -> list[str]:
@@ -267,8 +262,7 @@ def read_conversation(session: str) -> tuple:
         kind = record.get("type")
         at = datetime.fromtimestamp((record.get("time") or 0) / 1000, UTC).isoformat()
         if kind == "turn.ended" and record.get("error"):
-            text = str(record["error"].get("message"))[:MAX_NOTICE_CHARS]
-            notices.append({"kind": "api_error", "level": "error", "text": text, "at": at})
+            notices.append(error_notice("api_error", str(record["error"].get("message")), at))
             continue
         if kind == "turn.prompt" and (record.get("origin") or {}).get("kind") == "user":
             role, parts = "user", record.get("input") or []

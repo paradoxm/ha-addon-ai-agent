@@ -277,9 +277,11 @@ class Account:
         others = [str(account.home) for account in ACCOUNTS if account is not self]
         return [*others, str(OPTIONS_PATH)]
 
-    def note_for_the_agent(self) -> str:
-        """What a new agent's memory file says to begin with."""
-        return (
+    def begin_memory(self, path: Path) -> None:
+        """Write what a new agent's memory file says to begin with, unless there is one."""
+        if path.exists():
+            return
+        path.write_text(
             "Other agents work in this container under users of their own. Their files, and the"
             " add-on's options, are not yours: do not read, list, change or look for a way"
             f" into {', '.join(self.off_limits())}.\n"
@@ -301,6 +303,17 @@ class Account:
         except (OSError, subprocess.SubprocessError) as exc:
             return False, f"{type(exc).__name__}: {exc}"
         return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+    def run_installer(self, argv: list, **more: Any) -> subprocess.CompletedProcess:
+        return subprocess.run(  # noqa: S603 - target gated by UPDATE_TARGET
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+            **more,
+            **self.spawn(),
+        )
 
     def folders(self, path: Path) -> list[Path]:
         with self.acting():
@@ -423,6 +436,17 @@ def mcp_summary(definition: dict) -> str:
     return " ".join(part for part in parts if part)[:200]
 
 
+def mcp_entry(name: str, definition: dict, enabled: bool, scope: str = "user") -> dict:
+    """One server, as `GET /mcp` lists it."""
+    return {
+        "name": name,
+        "scope": scope,
+        "transport": mcp_transport(definition),
+        "summary": mcp_summary(definition),
+        "enabled": enabled,
+    }
+
+
 def cached_version(
     account: Account, binary: str, cache: dict, force: bool = False, word: int = 0
 ) -> str | None:
@@ -477,6 +501,11 @@ def install_archive(
     return None
 
 
+def error_notice(kind: str, text: str, at: str | None) -> dict:
+    """Something that went wrong in a conversation, as it is shown beside it."""
+    return {"kind": kind, "level": "error", "text": text[:MAX_NOTICE_CHARS], "at": at}
+
+
 def remembered(find: Callable[[str], Path | None]) -> Callable[[str], Path | None]:
     """Looks a conversation's file up once: it takes a search through all the folders there are."""
     paths: dict[str, Path] = {}
@@ -527,6 +556,10 @@ class Chats:
             known = self.known()
             known[session] = {"title": title or (known.get(session) or {}).get("title")}
             write_json(self.path, known)
+
+    def note_turn(self, job: dict) -> None:
+        if job.get("chat") and job.get("session_id"):
+            self.note(job["session_id"])
 
     def forget(self, session: str) -> None:
         with self.lock:
@@ -584,14 +617,7 @@ class McpFile:
 
     def listed(self) -> list:
         return [
-            {
-                "name": name,
-                "scope": "user",
-                "transport": mcp_transport(server),
-                "summary": mcp_summary(server),
-                "enabled": server.get("enabled", True),
-            }
-            for name, server in self.servers()
+            mcp_entry(name, server, server.get("enabled", True)) for name, server in self.servers()
         ]
 
     def set_enabled(self, name: str, enabled: bool) -> dict:

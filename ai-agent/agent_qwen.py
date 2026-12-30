@@ -22,6 +22,7 @@ from agent_defaults import (
     message_line,
     message_sign,
     must_be_signed_in,
+    must_have_model,
     read_windows,
     refresh_plugins,
     takes_messages,
@@ -37,8 +38,7 @@ from common import (
     ApiError,
     Chats,
     cached_version,
-    mcp_summary,
-    mcp_transport,
+    mcp_entry,
     read_json,
     read_lines,
     read_object,
@@ -151,10 +151,9 @@ def models() -> list[str]:
 def check_job(job: dict) -> None:
     tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
-    model = job.get("model") or NO_MODEL
     # Its settings may name none, and then there is nothing to judge by.
-    if named_models() and model not in models():
-        raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(models())}")
+    if named_models():
+        must_have_model(NAME, job.get("model"), models())
 
 
 def prepare() -> None:
@@ -169,9 +168,7 @@ def prepare() -> None:
                 "memory": {"enableManagedAutoMemory": False, "enableManagedAutoDream": False},
             },
         )
-    memory = EDITABLE_FILES["memory"]["path"]
-    if not memory.exists():
-        memory.write_text(ACCOUNT.note_for_the_agent())
+    ACCOUNT.begin_memory(EDITABLE_FILES["memory"]["path"])
 
 
 def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
@@ -199,8 +196,7 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
 
 
 def after_turn(job: dict, workdir: Path) -> None:
-    if job.get("chat") and job.get("session_id"):
-        CHATS.note(job["session_id"])
+    CHATS.note_turn(job)
 
 
 def stream_result(bookkeeping: Path) -> dict | None:
@@ -301,15 +297,7 @@ def install(target: str) -> subprocess.CompletedProcess:
     if target == "latest":
         # By its number: what GitHub calls the latest release there may be one of a library.
         target = refresh_available() or target
-    return subprocess.run(  # noqa: S603 - target gated by UPDATE_TARGET
-        ["bash", "-s", "--", "--version", target],  # noqa: S607
-        input=script,
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-        **ACCOUNT.spawn(),
-    )
+    return ACCOUNT.run_installer(["bash", "-s", "--", "--version", target], input=script)
 
 
 # --------------------------------------------------------------------------- #
@@ -323,15 +311,7 @@ def list_mcp() -> list:
     for name, server in sorted(saved("mcpServers").items()):
         # A server spoken to over HTTP has its address under a name of its own.
         shown = {"url": server.get("httpUrl"), **server}
-        entries.append(
-            {
-                "name": name,
-                "scope": "user",
-                "transport": mcp_transport(shown),
-                "summary": mcp_summary(shown),
-                "enabled": name not in off,
-            }
-        )
+        entries.append(mcp_entry(name, shown, name not in off))
     return entries
 
 

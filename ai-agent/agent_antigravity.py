@@ -30,7 +30,6 @@ from agent_defaults import (
 from common import (
     ACTIVITY_KEPT,
     MAX_ERROR_CHARS,
-    MAX_NOTICE_CHARS,
     MAX_RESULT_CHARS,
     NO_MODEL,
     NOT_SIGNED_IN,
@@ -41,9 +40,9 @@ from common import (
     ApiError,
     Chats,
     cached_version,
+    error_notice,
     install_archive,
-    mcp_summary,
-    mcp_transport,
+    mcp_entry,
     read_json,
     read_lines,
     read_object,
@@ -205,9 +204,7 @@ def prepare() -> None:
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not SETTINGS_PATH.exists():
         write_json(SETTINGS_PATH, {"permissions": {"deny": denied_paths()}})
-    memory = EDITABLE_FILES["memory"]["path"]
-    if not memory.exists():
-        memory.write_text(ACCOUNT.note_for_the_agent())
+    ACCOUNT.begin_memory(EDITABLE_FILES["memory"]["path"])
 
 
 def turn_settings(job: dict) -> dict:
@@ -311,8 +308,7 @@ def after_turn(job: dict, workdir: Path) -> None:
     for path in agents_folder(workdir).glob("turn-*.md"):
         if workdir != ACCOUNT.chat_dir or path.stat().st_mtime < day_ago:
             path.unlink(missing_ok=True)
-    if job.get("chat") and job.get("session_id"):
-        CHATS.note(job["session_id"])
+    CHATS.note_turn(job)
 
 
 def can_wait(job: dict) -> bool:
@@ -445,14 +441,7 @@ def read_conversation(session: str) -> tuple:
                 )
         elif step.get("source") == "MODEL" and step.get("status") in {"ERROR", "CANCELED"}:
             failure = STEP_TIMES.sub("", text).strip() or "a step was refused or cancelled"
-            notices.append(
-                {
-                    "kind": "tool_error",
-                    "level": "error",
-                    "text": failure[:MAX_NOTICE_CHARS],
-                    "at": at,
-                }
-            )
+            notices.append(error_notice("tool_error", failure, at))
     return turns, notices[-NOTICES_KEPT:]
 
 
@@ -589,15 +578,7 @@ def list_mcp() -> list:
             continue
         # A remote server's address goes by a name of agy's own.
         shown = {"url": definition.get("serverUrl"), **definition}
-        entries.append(
-            {
-                "name": str(name),
-                "scope": "user",
-                "transport": mcp_transport(shown),
-                "summary": mcp_summary(shown),
-                "enabled": not definition.get("disabled"),
-            }
-        )
+        entries.append(mcp_entry(str(name), shown, not definition.get("disabled")))
     return sorted(entries, key=lambda server: server["name"].lower())
 
 

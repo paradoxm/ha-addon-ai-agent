@@ -109,7 +109,7 @@ test("an add-on where somebody has chosen opens on the conversation", async () =
 test("the list of agents ends with the way to the others", async () => {
     const page = await boot();
     const options = page.$$("#agent option").map((option) => option.textContent);
-    assert.deepEqual(options, ["Claude Code", "Add an agent…"]);
+    assert.deepEqual(options, ["Claude Code", "Set up agents…"]);
 
     page.id("agent").value = "";
     page.id("agent").dispatchEvent(new page.window.Event("change", { bubbles: true }));

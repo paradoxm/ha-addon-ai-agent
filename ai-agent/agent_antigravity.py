@@ -492,7 +492,10 @@ def refresh_models() -> bool:
 
 def keep_the_sign_in_warm() -> None:
     """Have agy run now and then, so a quiet week does not end with signing in again."""
-    if time.monotonic() < KEEP["due"] or not signed_in():
+    ticks = time.monotonic()
+    # Whoever signs in is noticed by the page they did it from: no need to ask agy each time.
+    said_no = not SIGNED_IN["value"] and ticks - SIGNED_IN["checked_at"] < KEEP_RETRY_SEC
+    if ticks < KEEP["due"] or said_no or not signed_in():
         return
     fresh = refresh_models()
     KEEP["due"] = time.monotonic() + (KEEP_EVERY_SEC if fresh else KEEP_RETRY_SEC)

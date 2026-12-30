@@ -490,6 +490,24 @@ def test_nobody_signed_in(client, stub_behaviour):
     assert client.get(f"/health{AGY}").json["logged_in"] is False
 
 
+def test_agy_is_not_asked_over_and_over_while_nobody_is_signed_in(addon, monkeypatch):
+    agy = addon.agent_antigravity
+    asked = []
+    monkeypatch.setitem(agy.KEEP, "due", float("-inf"))
+    monkeypatch.setitem(agy.SIGNED_IN, "checked_at", float("-inf"))
+    monkeypatch.setitem(agy.SIGNED_IN, "value", False)
+    monkeypatch.setattr(
+        type(agy.ACCOUNT), "run", lambda _self, argv, **_: asked.append(argv[1]) or (False, "")
+    )
+
+    agy.keep_the_sign_in_warm()
+    agy.keep_the_sign_in_warm()
+    assert asked == ["login"]
+
+    assert agy.signed_in() is False
+    assert len(asked) == 2, "a page that is open still learns of a sign-in at once"
+
+
 def test_the_sign_in_is_used_now_and_then_so_it_does_not_run_out(addon, monkeypatch, capsys):
     agy = addon.agent_antigravity
     asked = []

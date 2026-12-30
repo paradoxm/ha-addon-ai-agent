@@ -856,6 +856,20 @@ def test_what_is_left_on_the_balance_of_deepseek_is_told(
     assert asked == [(getattr(DEEPSEEK, url), *secret)]
 
 
+def test_the_balance_is_there_as_soon_as_somebody_signs_in(addon, client, file_kept, monkeypatch):
+    addon.USAGE_CACHE["deepseek"].update(checked_at=float("-inf"), value=None)
+    file_kept(DEEPSEEK.ACCOUNT_PATH, None)
+    key = DEEPSEEK.KEY_PATH.read_text()
+    file_kept(DEEPSEEK.KEY_PATH, None)
+    monkeypatch.setattr(DEEPSEEK, "ask_for_balance", lambda *_: {"balance_infos": []})
+    before = client.get("/usage?agent=deepseek&refresh").json
+
+    DEEPSEEK.KEY_PATH.write_text(key)
+
+    assert before["reason"] == "not signed in"
+    assert client.get("/usage?agent=deepseek").json["balance"] == []
+
+
 def test_an_agent_without_an_allowance_says_so_and_is_not_held_back(client):
     # Nor when its balance cannot be read.
     usage = client.get("/usage?agent=deepseek&refresh").json

@@ -1,27 +1,25 @@
 # AI Agent
 
-Runs [Claude Code](https://code.claude.com/docs), [Google Antigravity](https://antigravity.google),
-[Codex](https://github.com/openai/codex), [Qwen Code](https://github.com/QwenLM/qwen-code),
-[Kimi Code](https://www.kimi.com/code) and [DeepSeek](https://www.deepseek.com) side by side inside
-Home Assistant.
+**Coding agents as a service for your home.** [Claude Code](https://code.claude.com/docs),
+[Google Antigravity](https://antigravity.google), [Codex](https://github.com/openai/codex),
+[Qwen Code](https://github.com/QwenLM/qwen-code), [Kimi Code](https://www.kimi.com/code) and
+[DeepSeek](https://www.deepseek.com) run on your Home Assistant machine, and other add-ons,
+automations and services on your network can put them to work through one HTTP API.
 
-![The console](../docs/console.png)
-
-- **A console** in the sidebar with a choice of agent at the top. Replies are streamed as
-  they are written, with a queue, cancellation and your earlier conversations.
-- **The agents you want**: tick them in the console, and each is downloaded and offers to sign
-  you in. No restart.
+- **One API for all of them.** Requests, results and errors have the same shape whoever answers,
+  so a caller stays as it is when you change the agent. It takes files, conversations and
+  messages to work under way.
+- **Your plan instead of a bill per request**: each agent is its maker's own program, signed in
+  with the account you have. DeepSeek is the exception, with an API key only.
+- **The agents you want**: tick them, and each is downloaded and offers to sign you in.
+- **A console** in the sidebar, with streamed replies, a queue and your earlier conversations.
 - **All at once**: a turn of one never waits for another.
-- **An HTTP API**, so another add-on, an automation or a script on the LAN can send a
-  prompt with input files to the agent it names, watch the turn, and download the results.
 - **Kept apart**: each agent has its own Unix user, home, terminal and sign-in, and cannot
   open another's files.
+- **A guard on the plan's allowance**, for Claude Code, Codex and Antigravity: work stops before
+  the plan runs out and carries on once it resets.
 - **Skills**, installed once for all of them.
-- **A guard on the plan's allowance**, for Claude Code, Codex and Antigravity: a turn is refused
-  when a window is already spent, frozen where it stands when it runs into the wall, and carries
-  on once it resets.
-- **Self-updating**, and **sign-ins kept alive**, in the add-on's own `/data`.
-- **A terminal for each agent**, for signing in once and for working by hand.
+- **Self-updating**, and everything is kept in the add-on's own `/data`.
 
 No Home Assistant folder is mapped, and no other add-on needs filesystem access.
 

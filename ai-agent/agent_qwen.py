@@ -286,6 +286,9 @@ def refresh_available() -> str | None:
 def install(target: str) -> subprocess.CompletedProcess:
     with urllib.request.urlopen(INSTALLER_URL, timeout=60) as response:  # noqa: S310
         script = response.read().decode()
+    if target == "latest":
+        # By its number: what GitHub calls the latest release there may be one of a library.
+        target = refresh_available() or target
     return subprocess.run(  # noqa: S603 - target gated by UPDATE_TARGET
         ["bash", "-s", "--", "--version", target],  # noqa: S607
         input=script,

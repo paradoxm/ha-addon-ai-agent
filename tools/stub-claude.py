@@ -419,7 +419,7 @@ def main() -> int:
 
     if argv[:1] == ["install"]:
         if os.environ.get("STUB_INSTALL_FAIL"):
-            print("install refused by the stub", file=sys.stderr)
+            print("\033[0;31minstall refused by the stub\033[0m", file=sys.stderr)
             return 1
         target = argv[1] if len(argv) > 1 else "latest"
         # A channel installs whatever it currently points at; a version installs

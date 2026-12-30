@@ -74,7 +74,7 @@ not depend on the Supervisor, and needs only a `/data` volume holding an
    downloaded into `/data`, a hundred megabytes or a few. Claude Code is ticked to begin with.
 4. Press **Sign in** beside each one, as below.
 
-**Settings → Agents** is the same list, for any time later; *Add an agent…* at the end of the
+**Settings → Agents** is the same list, for any time later; *Set up agents…* at the end of the
 choice at the top of the page leads there. Nothing has to be restarted. One that is switched off
 takes no requests and is not updated, and keeps its sign-in, settings and conversations. It
 cannot be switched off in the middle of a turn.

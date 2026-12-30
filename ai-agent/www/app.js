@@ -297,10 +297,10 @@
     }
 
     function renderAgents(health) {
-        // The last one is no agent but the way to the others.
+        // The last one is no agent but the way to switch them on and off.
         els.agent.replaceChildren(
             ...health.agents.map(({ id, name }) => new Option(name, id)),
-            new Option(tr("Add an agent…"), ""),
+            new Option(tr("Set up agents…"), ""),
         );
         els.agent.value = agent;
         els.agent.disabled = false;

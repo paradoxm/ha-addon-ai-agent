@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.3
+
+- The last item in the list of agents is *Set up agents…*: it switches them off as well as on.
+
 ## 2.0.2
 
 - Fixed: Qwen Code could not be downloaded on some networks ("Standalone archive not found").

@@ -26,6 +26,7 @@ from agent_defaults import (
     message_line,
     message_sign,
     must_be_signed_in,
+    must_have_model,
     refresh_plugins,
     takes_messages,
     tool_names,
@@ -44,8 +45,7 @@ from common import (
     cached_version,
     github_release,
     install_release,
-    mcp_summary,
-    mcp_transport,
+    mcp_entry,
     read_lines,
     read_toml,
     remembered,
@@ -134,18 +134,15 @@ def models() -> list[str]:
 def check_job(job: dict) -> None:
     tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
-    model = job.get("model") or NO_MODEL
     # Empty before the first look, and then there is nothing to judge by.
-    if MODELS and model not in models():
-        raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(models())}")
+    if MODELS:
+        must_have_model(NAME, job.get("model"), models())
 
 
 def prepare() -> None:
     SKILLS_DIR.mkdir(parents=True, exist_ok=True)
     STATE.mkdir(parents=True, exist_ok=True)
-    memory = EDITABLE_FILES["memory"]["path"]
-    if not memory.exists():
-        memory.write_text(ACCOUNT.note_for_the_agent())
+    ACCOUNT.begin_memory(EDITABLE_FILES["memory"]["path"])
 
 
 def prompt_file(job: dict) -> Path:
@@ -183,8 +180,7 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
 
 def after_turn(job: dict, workdir: Path) -> None:
     prompt_file(job).unlink(missing_ok=True)
-    if job.get("chat") and job.get("session_id"):
-        CHATS.note(job["session_id"])
+    CHATS.note_turn(job)
 
 
 def stream_items(bookkeeping: Path) -> list[dict]:
@@ -447,13 +443,7 @@ def mcp_servers() -> dict:
 
 def list_mcp() -> list:
     return [
-        {
-            "name": name,
-            "scope": "user",
-            "transport": mcp_transport(server),
-            "summary": mcp_summary(server),
-            "enabled": server.get("enabled", True),
-        }
+        mcp_entry(name, server, server.get("enabled", True))
         for name, server in sorted(mcp_servers().items())
     ]
 

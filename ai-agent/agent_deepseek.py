@@ -27,13 +27,13 @@ from agent_defaults import (
     message_line,
     message_sign,
     must_be_signed_in,
+    must_have_model,
     refresh_plugins,
     takes_messages,
     tool_names,
 )
 from common import (
     ACTIVITY_KEPT,
-    MAX_NOTICE_CHARS,
     MAX_RESULT_CHARS,
     NO_MODEL,
     NOTICES_KEPT,
@@ -41,11 +41,11 @@ from common import (
     SESSION_ID,
     SKILL_IN_WORDS,
     Account,
-    ApiError,
     Chats,
     McpFile,
     as_it_was_written,
     cached_version,
+    error_notice,
     read_lines,
     remembered,
     safe_name,
@@ -197,16 +197,12 @@ def check_job(job: dict) -> None:
     if not job.get("lean"):
         # A broken file is said to be one, and not taken for a file with no servers.
         MCP.servers()
-    model = job.get("model") or NO_MODEL
-    if model not in models():
-        raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(models())}")
+    must_have_model(NAME, job.get("model"), models())
 
 
 def prepare() -> None:
     SKILLS_DIR.mkdir(parents=True, exist_ok=True)
-    memory = EDITABLE_FILES["memory"]["path"]
-    if not memory.exists():
-        memory.write_text(ACCOUNT.note_for_the_agent())
+    ACCOUNT.begin_memory(EDITABLE_FILES["memory"]["path"])
 
 
 def patch_file(job: dict) -> Path:
@@ -292,8 +288,7 @@ def drop_if_empty(folder: Path) -> None:
 def after_turn(job: dict, workdir: Path) -> None:
     # It may hold the secrets of MCP servers.
     patch_file(job).unlink(missing_ok=True)
-    if job.get("chat") and job.get("session_id"):
-        CHATS.note(job["session_id"])
+    CHATS.note_turn(job)
 
 
 def events(bookkeeping: Path, kind: str) -> list[dict]:
@@ -386,8 +381,8 @@ def read_conversation(session: str) -> tuple:
         kind, data = record.get("type"), record.get("data") or {}
         at = datetime.fromtimestamp((record.get("time") or 0) / 1000, UTC).isoformat()
         if kind == "turn/end" and (data.get("reason") or {}).get("error"):
-            text = str(data["reason"]["error"].get("message"))[:MAX_NOTICE_CHARS]
-            notices.append({"kind": "api_error", "level": "error", "text": text, "at": at})
+            message = str(data["reason"]["error"].get("message"))
+            notices.append(error_notice("api_error", message, at))
             continue
         # dsh says things of its own as the user too, and marks them as such.
         if kind == "user/message" and (data.get("source") or {}).get("kind") == "user":
@@ -453,10 +448,9 @@ def read_balance() -> list[dict]:
         answer = ask_for_balance(ACCOUNT_BALANCE_URL, "x-dsh-auth-token", token)
         wallets = answer["data"]["biz_data"]
         parts = [
-            ("topped_up", each["currency"], each["balance"]) for each in wallets["normal_wallets"]
-        ]
-        parts += [
-            ("granted", each["currency"], each["balance"]) for each in wallets["bonus_wallets"]
+            (part, each["currency"], each["balance"])
+            for part, kind in (("topped_up", "normal_wallets"), ("granted", "bonus_wallets"))
+            for each in wallets[kind]
         ]
     else:
         key = KEY_PATH.read_text().split("DEEPSEEK_API_KEY=", 1)[1].split()[0]
@@ -501,13 +495,6 @@ def refresh_available() -> str | None:
 
 
 def install(target: str) -> subprocess.CompletedProcess:
-    return subprocess.run(  # noqa: S603 - our own script
-        # It ends the download too, and lets the script clean up. subprocess would end neither.
-        ["/usr/bin/timeout", "850", INSTALLER, VERSION],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-        **ACCOUNT.spawn(),
-    )
+    # `timeout` ends the download too, and lets the script clean up. subprocess would end neither.
+    argv = ["/usr/bin/timeout", "850", INSTALLER, VERSION]
+    return ACCOUNT.run_installer(argv, stdin=subprocess.DEVNULL)

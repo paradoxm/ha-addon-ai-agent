@@ -9,7 +9,7 @@ import threading
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
 
-from common import ApiError
+from common import NO_MODEL, ApiError
 
 COMMANDS: tuple[str, ...] = ()
 PERMISSION_ALIASES: dict[str, str] = {}
@@ -30,6 +30,12 @@ def must_be_signed_in(name: str, hints: dict, signed_in: bool) -> None:
             f" `{hints['sign_in']}` in its terminal",
             code="not_signed_in",
         )
+
+
+def must_have_model(name: str, model: str | None, known: list[str]) -> None:
+    model = model or NO_MODEL
+    if model not in known:
+        raise ApiError(400, f"{name} has no model {model!r}; it has {', '.join(known)}")
 
 
 def tool_names(name: str, tools: list, known: Iterable[str], aliases: dict) -> list[str]:

@@ -491,12 +491,12 @@
         els.uOutput.hidden = !state.output;
         els.uOutput.textContent = state.output || "";
 
-        els.uInstall.disabled = Boolean(running || updateRequested);
-        els.uInstall.textContent = running || updateRequested
-            ? tr("Installing…")
-            : health.update_available
-                ? tr("Update → {available_version}", health)
-                : health.version ? tr("Reinstall {update_channel}", health) : tr("Install");
+        const installing = running || updateRequested;
+        els.uInstall.disabled = installing;
+        if (installing) els.uInstall.textContent = tr("Installing…");
+        else if (health.update_available) els.uInstall.textContent = tr("Update → {available_version}", health);
+        else if (health.version) els.uInstall.textContent = tr("Reinstall {update_channel}", health);
+        else els.uInstall.textContent = tr("Install");
         els.uInstall.title = tr("Downloads it into the add-on's own volume");
         els.uCheck.disabled = running;
     }
@@ -544,6 +544,16 @@
     let limitsEveryMs = 180_000;
     let limitsAskedAt = 0;
 
+    function heldBy(window) {
+        if (window.days) {
+            return tr("Work is held: the {days}-day allowance is {percent}% used and this add-on stops at {threshold}%.", window);
+        }
+        if (window.kind === "week") {
+            return tr("Work is held: the weekly allowance is {percent}% used and this add-on stops at {threshold}%.", window);
+        }
+        return tr("Work is held: the five-hour allowance is {percent}% used and this add-on stops at {threshold}%.", window);
+    }
+
     async function refreshLimits({ force = false } = {}) {
         // "hidden" precisely: a page still starting up reports prerender, and that is a
         // page somebody is about to look at.
@@ -559,11 +569,7 @@
             els.limitsBanner.hidden = !held;
             if (held) {
                 els.limitsBanner.textContent = [
-                    worst.days
-                        ? tr("Work is held: the {days}-day allowance is {percent}% used and this add-on stops at {threshold}%.", worst)
-                    : worst.kind === "week"
-                        ? tr("Work is held: the weekly allowance is {percent}% used and this add-on stops at {threshold}%.", worst)
-                        : tr("Work is held: the five-hour allowance is {percent}% used and this add-on stops at {threshold}%.", worst),
+                    heldBy(worst),
                     worst.resets_at && tr("It resets {when}.", { when: untilWhen(worst.resets_at) }),
                     tr("A new turn is refused, and one already going is frozen where it stands."),
                 ].filter(Boolean).join(" ");
@@ -885,17 +891,22 @@
             : "";
     }
 
+    function titleInput(title, label) {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.value = title;
+        input.maxLength = 120;
+        input.setAttribute("aria-label", label);
+        return input;
+    }
+
     function startTitleEdit() {
         if (!currentSession || titleEditing) return;
         titleEditing = true;
 
         const form = make("form", "title__form");
 
-        const input = document.createElement("input");
-        input.type = "text";
-        input.value = els.chatTitle.textContent.trim();
-        input.maxLength = 120;
-        input.setAttribute("aria-label", tr("Conversation name"));
+        const input = titleInput(els.chatTitle.textContent.trim(), tr("Conversation name"));
 
         form.append(input);
         els.chatTitle.replaceWith(form);
@@ -1240,11 +1251,7 @@
     function startRename(row, session) {
         const form = make("form", "session__renameform");
 
-        const input = document.createElement("input");
-        input.type = "text";
-        input.value = session.title;
-        input.maxLength = 120;
-        input.setAttribute("aria-label", tr("New title"));
+        const input = titleInput(session.title, tr("New title"));
 
         const save = make("button", "ghost", tr("save"));
         save.type = "submit";
@@ -1442,22 +1449,27 @@
         return each.logged_in ? tr("Ready, version {version}", each) : tr("Downloaded; now sign in");
     }
 
-    function agentRow(each) {
-        const row = make("div", each.enabled ? "mcp" : "mcp mcp--off");
-
+    function makeSwitch(label, on) {
         const control = make("label", "switch");
         const input = document.createElement("input");
         input.type = "checkbox";
-        input.checked = each.enabled;
+        input.checked = on;
+        input.setAttribute("aria-label", label);
+        const track = make("span", "switch__track");
+        track.setAttribute("aria-hidden", "true");
+        control.append(input, track);
+        return { control, input };
+    }
+
+    function agentRow(each) {
+        const row = make("div", each.enabled ? "mcp" : "mcp mcp--off");
+
+        const { control, input } = makeSwitch(each.name, each.enabled);
         input.value = each.id;
-        input.setAttribute("aria-label", each.name);
         input.addEventListener("change", () => {
             const boxes = [...els.agentsList.querySelectorAll("input")];
             chooseAgents(boxes.filter((box) => box.checked).map((box) => box.value));
         });
-        const track = make("span", "switch__track");
-        track.setAttribute("aria-hidden", "true");
-        control.append(input, track);
 
         const text = make("div", "mcp__text");
         text.append(make("span", "mcp__name", each.name), make("span", "mcp__summary", tr(each.about)));
@@ -1812,22 +1824,11 @@
     ];
 
     function mcpRow(server) {
-        const row = make("div", "mcp");
+        const row = make("div", server.enabled ? "mcp" : "mcp mcp--off");
 
-        const control = make("label", "switch");
-
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.checked = server.enabled;
-        input.setAttribute("aria-label", server.enabled
-            ? tr("{name} is on", server)
-            : tr("{name} is off", server));
+        const label = server.enabled ? tr("{name} is on", server) : tr("{name} is off", server);
+        const { control, input } = makeSwitch(label, server.enabled);
         input.addEventListener("change", () => toggleMcp(server.name, input));
-
-        const track = make("span", "switch__track");
-        track.setAttribute("aria-hidden", "true");
-
-        control.append(input, track);
 
         const text = make("div", "mcp__text");
 
@@ -1840,7 +1841,6 @@
 
         text.append(name, transport, summary);
         row.append(control, text);
-        if (!server.enabled) row.classList.add("mcp--off");
         return row;
     }
 
@@ -1974,64 +1974,74 @@
         when.classList.toggle("hint--bad", stopped);
     }
 
+    function balanceNote(balance) {
+        const money = (part) => balance
+            .filter((each) => Number(each[part]) > 0)
+            .map((each) => Number(each[part]).toLocaleString(CLOCK, { style: "currency", currency: each.currency }))
+            .join(" + ");
+        const granted = money("granted");
+        return [
+            tr("Left on the balance: {sum}.", { sum: money("topped_up") || "0" }),
+            granted && tr("Given by the service, besides: {sum}.", { sum: granted }),
+            tr("This agent is paid by use, and nothing here stops its work before the balance runs out."),
+        ].filter(Boolean).join(" ");
+    }
+
+    function usageNote(usage) {
+        if (usage.balance) return balanceNote(usage.balance);
+        if (usage.code === "no_allowance") {
+            return tr("This agent does not say how much of its plan is used, so nothing stops its work.");
+        }
+        if (!usage.available) {
+            return [
+                tr("The plan's allowance could not be read: {reason}.",
+                   { reason: usage.reason || tr("no reason given") }),
+                // A refusal for asking too often is not a sign-in problem, and saying so
+                // sends somebody to the terminal for nothing.
+                usage.retry_at
+                    ? tr("The add-on will try again {when}.", { when: untilWhen(usage.retry_at) })
+                    : tr("Signing in again in the terminal usually fixes it."),
+                tr("Work is never held back on a reading that cannot be had."),
+            ].join(" ");
+        }
+        if (usage.enough) return "";
+        return tr("Over the figure this add-on stops at: a new turn is refused, and a running one is frozen where it stands until the window resets.");
+    }
+
+    function usageRule({ session, week }, stops) {
+        let rule = "";
+        if (week?.days) {
+            rule = tr("Work stops at {week}% of the {days}-day allowance.", { ...stops, days: week.days });
+        } else if (session && week) {
+            rule = tr("Work stops at {session}% of the five-hour window or {week}% of the week — whichever comes first.", stops);
+        } else if (week) {
+            rule = tr("Work stops at {week}% of the week.", stops);
+        } else if (session) {
+            rule = tr("Work stops at {session}% of the five-hour window.", stops);
+        }
+        return `${rule} ${tr("Set in the add-on's configuration.")}`;
+    }
+
     async function loadUsage({ refresh = false } = {}) {
         els.usageRefresh.disabled = true;
         try {
             const usage = await api(mine(`usage${refresh ? "?refresh" : ""}`));
-            const stops = usage.thresholds || {};
+            const { session, week } = usage.thresholds || {};
+            const stops = { session: Number(session) || 100, week: Number(week) || 100 };
             const none = usage.code === "no_allowance";
-            if (usage.balance) {
-                const money = (part) => usage.balance
-                    .filter((each) => Number(each[part]) > 0)
-                    .map((each) => Number(each[part]).toLocaleString(CLOCK, { style: "currency", currency: each.currency }))
-                    .join(" + ");
-                const granted = money("granted");
-                els.usageNote.textContent = [
-                    tr("Left on the balance: {sum}.", { sum: money("topped_up") || "0" }),
-                    granted && tr("Given by the service, besides: {sum}.", { sum: granted }),
-                    tr("This agent is paid by use, and nothing here stops its work before the balance runs out."),
-                ].filter(Boolean).join(" ");
-            } else if (none) {
-                els.usageNote.textContent =
-                    tr("This agent does not say how much of its plan is used, so nothing stops its work.");
-            } else if (!usage.available) {
-                // A refusal for asking too often is not a sign-in problem, and saying so
-                // sends somebody to the terminal for nothing.
-                const waiting = usage.retry_at
-                    ? tr("The add-on will try again {when}.", { when: untilWhen(usage.retry_at) })
-                    : tr("Signing in again in the terminal usually fixes it.");
-                els.usageNote.textContent = [
-                    tr("The plan's allowance could not be read: {reason}.",
-                       { reason: usage.reason || tr("no reason given") }),
-                    waiting,
-                    tr("Work is never held back on a reading that cannot be had."),
-                ].join(" ");
-            } else {
-                els.usageNote.textContent = usage.enough
-                    ? ""
-                    : tr("Over the figure this add-on stops at: a new turn is refused, and a running one is frozen where it stands until the window resets.");
-            }
+            els.usageNote.textContent = usageNote(usage);
             els.usageNote.classList.toggle("hint--bad", usage.available && !usage.enough);
             // An agent whose plan has no five-hour window shows no empty place for one.
             for (const kind of ["session", "week"]) {
                 $(`usage-${kind}`).hidden = none || (usage.available && !usage[kind]);
-                showWindow(kind, usage[kind], Number(stops[kind]) || 100);
+                showWindow(kind, usage[kind], stops[kind]);
             }
             const checked = new Date(usage.checked_at);
             els.usageChecked.textContent = Number.isNaN(checked.getTime())
                 ? "" : tr("Last read {when}", { when: checked.toLocaleTimeString(CLOCK, { timeZone: houseZone }) });
             const days = usage.week?.days;
             $("usage-week-name").textContent = days ? tr("{days} days", { days }) : tr("This week");
-            const figures = { session: Number(stops.session) || 100, week: Number(stops.week) || 100 };
-            let rule = "";
-            if (days) rule = tr("Work stops at {week}% of the {days}-day allowance.", { ...figures, days });
-            else if (usage.session && usage.week) {
-                rule = tr("Work stops at {session}% of the five-hour window or {week}% of the week — whichever comes first.", figures);
-            } else if (usage.week) rule = tr("Work stops at {week}% of the week.", figures);
-            else if (usage.session) rule = tr("Work stops at {session}% of the five-hour window.", figures);
-            els.usageRule.textContent = usage.available
-                ? `${rule} ${tr("Set in the add-on's configuration.")}`
-                : "";
+            els.usageRule.textContent = usage.available ? usageRule(usage, stops) : "";
         } catch (error) {
             els.usageNote.textContent = String(error.message || error);
             els.usageNote.classList.add("hint--bad");

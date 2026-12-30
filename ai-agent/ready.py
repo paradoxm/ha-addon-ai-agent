@@ -48,6 +48,9 @@ class Waiting:
     stamp: Any
     since: float = field(default_factory=time.monotonic)
 
+    def serves(self, agent: str, argv: list) -> bool:
+        return self.agent == agent and self.argv == argv
+
     def usable(self) -> bool:
         return (
             self.process.poll() is None
@@ -106,14 +109,7 @@ def wanted() -> list[tuple[dict, str | None]]:
 def take(agent: str, argv: list, resume: str | None) -> Waiting | None:
     """The process waiting for exactly this turn, if there is one."""
     with LOCK:
-        found = next(
-            (
-                each
-                for each in WAITING
-                if each.agent == agent and each.argv == argv and each.usable()
-            ),
-            None,
-        )
+        found = next((each for each in WAITING if each.serves(agent, argv) and each.usable()), None)
         if found:
             WAITING.remove(found)
         if resume:
@@ -225,7 +221,7 @@ def keep(may_start) -> None:
     discard(
         lambda each: (
             not each.usable()
-            or not any(each.argv == argv and each.agent == way["agent"] for way, argv, _ in targets)
+            or not any(each.serves(way["agent"], argv) for way, argv, _ in targets)
         )
     )
     with LOCK:
@@ -234,7 +230,7 @@ def keep(may_start) -> None:
         end(each)
     for way, argv, resume in targets:
         with LOCK:
-            if any(each.argv == argv and each.agent == way["agent"] for each in WAITING):
+            if any(each.serves(way["agent"], argv) for each in WAITING):
                 continue
             WAITING.append(start(way, argv, resume))
 

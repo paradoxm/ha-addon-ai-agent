@@ -88,7 +88,6 @@ PORT = 7682
 # How long one request may wait for a job to end.
 MAX_WAIT_SEC = 60
 MAX_MESSAGE_CHARS = 100_000
-NOT_INSTALLED = "{} is not installed yet; see its update in the console"
 READ_AT_START = ("settings", "files", "mcp", "skills")
 
 
@@ -847,6 +846,16 @@ def create_job(payload: dict) -> dict:
         return new_job(payload)
 
 
+def must_be_installed(agent: Agent) -> None:
+    # Asked again before refusing: "missing" may be an answer from before the install.
+    if not (agent.installed_version() or agent.installed_version(force=True)):
+        raise ApiError(
+            503,
+            f"{agent.NAME} is not installed yet; see its update in the console",
+            code="not_installed",
+        )
+
+
 def in_its_place(text: str, job_id: str) -> str:
     return text.replace("{job_dir}", str(job_dir(job_id))).replace("{job_id}", job_id)
 
@@ -945,9 +954,7 @@ def new_job(payload: dict) -> dict:
         or not all(isinstance(tool, str) and TOOL_NAME.fullmatch(tool) for tool in tools)
     ):
         raise ApiError(400, "tools must be a list of tool names")
-    # Asked again before refusing: "missing" may be an answer from before the install.
-    if not (agent.installed_version() or agent.installed_version(force=True)):
-        raise ApiError(503, NOT_INSTALLED.format(agent.NAME), code="not_installed")
+    must_be_installed(agent)
     # Only an effort that was asked for: the one in the options may not suit every model.
     asked = {"tools": tools, "model": model, "effort": payload.get("effort")}
     agent.check_job({**asked, "lean": payload.get("lean")})
@@ -1203,14 +1210,13 @@ def run_job(job_id: str) -> None:
         job["status"] = "running"
         job["started_at"] = now()
         write_job(job)
-        speaker = AGENTS[agent_of(job)]
-        turn.open = speaker.takes_messages(job)
+        name = agent_of(job)
+        agent = AGENTS[name]
+        turn.open = agent.takes_messages(job)
         for message in job.get("messages") or []:
-            turn.say(message["id"], speaker.message_line(message["text"], message["id"]))
+            turn.say(message["id"], agent.message_line(message["text"], message["id"]))
     # Chat turns all share one directory so that --resume finds the conversation;
     # a one-off job gets its own, which is also where its outputs land.
-    name = agent_of(job)
-    agent = AGENTS[name]
     workdir = agent.ACCOUNT.chat_dir if job.get("chat") else bookkeeping
     # Still open only for a message sent before the conversation had an id: it continues
     # the one the previous turn created.
@@ -1257,9 +1263,7 @@ def run_job(job_id: str) -> None:
             named = agent.set_session_title(session, job["title"])
 
     try:
-        # Asked again before refusing: "missing" may be an answer from before the install.
-        if not (agent.installed_version() or agent.installed_version(force=True)):
-            raise ApiError(503, NOT_INSTALLED.format(agent.NAME), code="not_installed")
+        must_be_installed(agent)
         argv, stdin = agent.turn(job, workdir, resume)
         # One that waits is in the chat's folder, and any other turn has its own.
         waiting = ready.take(name, argv, resume) if agent.can_wait(job) else None
@@ -1356,8 +1360,7 @@ def run_job(job_id: str) -> None:
     CANCELLED.discard(job_id)
     job["finished_at"] = now()
     # Whatever the guard wrote while this ran belonged to a turn that is now over.
-    for key in ("paused_at", "paused_reason", "resumes_at", "limit_override"):
-        job.pop(key, None)
+    forget_pause(job)
     # Under the lock, and last: the guard may have written to this record while the turn
     # ran, and whichever of the two writes second must not undo the other's decision.
     ready.note(job, job.get("session_id") if job["status"] == "done" else None)
@@ -1365,6 +1368,11 @@ def run_job(job_id: str) -> None:
         job["messages"] = messages_of(read_job(job_id), turn)
         write_job(job)
     print(f"[api] job {job_id} {job['status']}", flush=True)
+
+
+def forget_pause(job: dict) -> None:
+    for key in ("paused_at", "paused_reason", "resumes_at", "limit_override"):
+        job.pop(key, None)
 
 
 def take_next_job() -> tuple[str, set[str]] | None:
@@ -1764,8 +1772,7 @@ def reconcile_interrupted_jobs() -> None:
         if job.get("status") in {"running", "queued"}:
             job["status"] = "failed"
             job["error"] = "the add-on restarted while this job was in flight"
-            for key in ("paused_at", "paused_reason", "resumes_at", "limit_override"):
-                job.pop(key, None)
+            forget_pause(job)
             job["finished_at"] = now()
             try:
                 write_job(job)

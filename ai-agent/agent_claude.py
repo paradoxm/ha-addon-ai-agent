@@ -37,12 +37,13 @@ from common import (
     Account,
     ApiError,
     cached_version,
-    mcp_summary,
-    mcp_transport,
+    error_notice,
+    mcp_entry,
     read_json,
     read_lines,
     read_object,
     safe_name,
+    share_of_window,
     tool_target,
     write_json,
 )
@@ -371,25 +372,12 @@ def read_conversation(session: str) -> tuple:
             # one is worth keeping — as a notice.
             if message.get("model") == SYNTHETIC_MODEL:
                 if record.get("isApiErrorMessage"):
-                    notices.append(
-                        {
-                            "kind": "api_error",
-                            "level": "error",
-                            "text": block_text(content)[:MAX_NOTICE_CHARS],
-                            "at": record.get("timestamp"),
-                        }
-                    )
+                    at = record.get("timestamp")
+                    notices.append(error_notice("api_error", block_text(content), at))
                 continue
 
             for failure in block_errors(content):
-                notices.append(
-                    {
-                        "kind": "tool_error",
-                        "level": "error",
-                        "text": failure[:MAX_NOTICE_CHARS],
-                        "at": record.get("timestamp"),
-                    }
-                )
+                notices.append(error_notice("tool_error", failure, record.get("timestamp")))
 
             text = REMINDER_SPAN.sub("", block_text(content)).strip()
             if not text:
@@ -555,13 +543,7 @@ def context_of(payload: dict, bookkeeping: Path | None = None) -> dict | None:
         default=None,
     )
     window = int((main or {}).get("contextWindow") or 0)
-    if not used or not window:
-        return None
-    return {
-        "used": used,
-        "window": window,
-        "left_percent": round(max(0.0, 100.0 * (1 - used / window)), 1),
-    }
+    return share_of_window(used, window)
 
 
 def stream_text(bookkeeping: Path) -> str:
@@ -1010,15 +992,8 @@ def list_mcp() -> list:
         for name, entry in servers.items():
             if not isinstance(entry, dict) or not isinstance(entry.get("definition"), dict):
                 continue
-            entries.append(
-                {
-                    "name": str(name),
-                    "scope": entry.get("scope") if entry.get("scope") in MCP_SCOPES else "user",
-                    "transport": mcp_transport(entry["definition"]),
-                    "summary": mcp_summary(entry["definition"]),
-                    "enabled": enabled,
-                }
-            )
+            scope = entry["scope"] if entry.get("scope") in MCP_SCOPES else "user"
+            entries.append(mcp_entry(str(name), entry["definition"], enabled, scope))
     entries.sort(key=lambda server: (server["scope"], server["name"].lower()))
     return entries
 
@@ -1267,24 +1242,11 @@ def read_windows() -> dict:
 def install(target: str) -> subprocess.CompletedProcess:
     """`claude install`, or Anthropic's installer when there is no working `claude` to ask."""
     if installed_version(force=True):
-        argv = [BINARY, "install", target]
-    else:
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder) / "install.sh"
-            # Asked for as urllib by default, claude.ai answers 403.
-            request = urllib.request.Request(
-                INSTALLER_URL, headers={"User-Agent": "ai-agent-addon"}
-            )
-            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-                script.write_bytes(response.read())
-            return subprocess.run(  # noqa: S603 - target gated by UPDATE_TARGET
-                ["bash", str(script), target],  # noqa: S607
-                capture_output=True,
-                text=True,
-                timeout=900,
-                check=False,
-                **ACCOUNT.spawn(),
-            )
-    return subprocess.run(  # noqa: S603 - target gated by UPDATE_TARGET
-        argv, capture_output=True, text=True, timeout=900, check=False, **ACCOUNT.spawn()
-    )
+        return ACCOUNT.run_installer([BINARY, "install", target])
+    with tempfile.TemporaryDirectory() as folder:
+        script = Path(folder) / "install.sh"
+        # Asked for as urllib by default, claude.ai answers 403.
+        request = urllib.request.Request(INSTALLER_URL, headers={"User-Agent": "ai-agent-addon"})
+        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+            script.write_bytes(response.read())
+        return ACCOUNT.run_installer(["bash", str(script), target])

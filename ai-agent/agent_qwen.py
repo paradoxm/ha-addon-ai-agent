@@ -25,6 +25,7 @@ from agent_defaults import (
     read_windows,
     refresh_plugins,
     takes_messages,
+    tool_names,
 )
 from common import (
     MAX_RESULT_CHARS,
@@ -41,6 +42,7 @@ from common import (
     read_json,
     read_lines,
     read_object,
+    remembered,
     safe_name,
     share_of_window,
     write_json,
@@ -106,6 +108,14 @@ TOOL_ALIASES = {
     "Glob": "glob",
     "Grep": "grep_search",
 }
+TOOLS = (
+    *TOOL_ALIASES.values(),
+    *("list_directory", "notebook_edit", "lsp", "zoom_image", "image_gen", "video_gen"),
+    *("agent", "list_agents", "send_message", "skill", "workflow", "monitor", "todo_write"),
+    *("task_create", "task_update", "task_list", "task_stop", "tool_search", "tool_call"),
+    *("save_memory", "manage_memory", "search_memory", "read_mcp_resource", "get_goal"),
+    *("update_goal", "cron_create", "cron_list", "cron_delete", "mcp__*"),
+)
 
 INSTALLED_CACHE: dict[str, Any] = {"version": None, "checked_at": float("-inf")}
 AVAILABLE: dict[str, str | None] = {"version": None}
@@ -124,19 +134,27 @@ def saved(*keys: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def models() -> list[str]:
-    """The ones its settings name: which there are depends on whose key it was given."""
-    named = [
+def named_models() -> list[str]:
+    return [
         str(model["id"])
         for offered in saved("modelProviders").values()
         for model in (offered if isinstance(offered, list) else ())
         if isinstance(model, dict) and model.get("id")
     ]
-    return list(dict.fromkeys([NO_MODEL, *named, DEFAULT_MODEL]))
+
+
+def models() -> list[str]:
+    """The ones its settings name: which there are depends on whose key it was given."""
+    return list(dict.fromkeys([NO_MODEL, *named_models(), DEFAULT_MODEL]))
 
 
 def check_job(job: dict) -> None:
+    tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
+    model = job.get("model") or NO_MODEL
+    # Its settings may name none, and then there is nothing to judge by.
+    if named_models() and model not in models():
+        raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(models())}")
 
 
 def prepare() -> None:
@@ -161,7 +179,7 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     argv = [BINARY, "--output-format=stream-json", "--include-partial-messages"]
     argv.append(f"--approval-mode={job.get('permission_mode') or DEFAULT_PERMISSION_MODE}")
     limited = bool(job.get("lean")) or job.get("tools") is not None
-    named = [TOOL_ALIASES.get(tool, tool) for tool in job.get("tools") or []]
+    named = tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     argv += [f"--allowed-tools={tool}" for tool in (named if limited else ALLOWED_TOOLS)]
     if limited:
         # An empty list would be no list, and mean all of them.
@@ -208,19 +226,11 @@ def context_of(payload: dict, bookkeeping: Path | None = None) -> dict | None:
 # --------------------------------------------------------------------------- #
 
 
+@remembered
 def transcript_path(session: str) -> Path | None:
     if not SESSION_ID.fullmatch(session):
         return None
     return next((STATE / "projects").glob(f"*/chats/{session}.jsonl"), None)
-
-
-def session_stamp(session: str) -> int | None:
-    path = transcript_path(session)
-    return path.stat().st_mtime_ns if path else None
-
-
-def has_session(session: str) -> bool:
-    return transcript_path(session) is not None
 
 
 def read_conversation(session: str) -> tuple:
@@ -241,7 +251,9 @@ def read_conversation(session: str) -> tuple:
     return turns, []
 
 
-CHATS = Chats(ACCOUNT, read_conversation, session_stamp)
+CHATS = Chats(ACCOUNT, read_conversation, transcript_path)
+session_stamp = CHATS.stamp
+has_session = CHATS.has
 session_title = CHATS.title
 set_session_title = CHATS.set_title
 list_sessions = CHATS.listed

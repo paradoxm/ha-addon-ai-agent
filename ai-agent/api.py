@@ -948,7 +948,8 @@ def new_job(payload: dict) -> dict:
     if not (agent.installed_version() or agent.installed_version(force=True)):
         raise ApiError(503, NOT_INSTALLED.format(agent.NAME), code="not_installed")
     # Only an effort that was asked for: the one in the options may not suit every model.
-    agent.check_job({"tools": tools, "model": model, "effort": payload.get("effort")})
+    asked = {"tools": tools, "model": model, "effort": payload.get("effort")}
+    agent.check_job({**asked, "lean": payload.get("lean")})
 
     prune_jobs()
 

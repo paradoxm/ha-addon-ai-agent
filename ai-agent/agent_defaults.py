@@ -6,6 +6,8 @@ adding an agent is writing down what it does, and not what it does not.
 
 import re
 import threading
+from collections.abc import Iterable
+from fnmatch import fnmatchcase
 
 from common import ApiError
 
@@ -28,6 +30,15 @@ def must_be_signed_in(name: str, hints: dict, signed_in: bool) -> None:
             f" `{hints['sign_in']}` in its terminal",
             code="not_signed_in",
         )
+
+
+def tool_names(name: str, tools: list, known: Iterable[str], aliases: dict) -> list[str]:
+    """What an agent calls these tools. `known` may end a name with `*`."""
+    names = [aliases.get(tool, tool) for tool in tools]
+    unknown = [each for each in names if not any(fnmatchcase(each, one) for one in known)]
+    if unknown:
+        raise ApiError(400, f"{name} has no tool {', '.join(unknown)}; it has {', '.join(known)}")
+    return names
 
 
 def takes_messages(job: dict) -> bool:

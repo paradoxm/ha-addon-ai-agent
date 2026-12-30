@@ -5,6 +5,7 @@ An agent module imports from here and never from api.py, so the dependency runs 
 
 import contextlib
 import ctypes
+import functools
 import hashlib
 import json
 import os
@@ -475,6 +476,22 @@ def install_archive(
     return None
 
 
+def remembered(find: Callable[[str], Path | None]) -> Callable[[str], Path | None]:
+    """Looks a conversation's file up once: it takes a search through all the folders there are."""
+    paths: dict[str, Path] = {}
+
+    @functools.wraps(find)
+    def found(session: str) -> Path | None:
+        path = paths.pop(session, None)
+        if path is None or not path.is_file():
+            path = find(session)
+        if path:
+            paths[session] = path
+        return path
+
+    return found
+
+
 class Chats:
     """The console's conversations, for a CLI that keeps every conversation in one place.
 
@@ -486,12 +503,19 @@ class Chats:
         self,
         account: Account,
         read: Callable[[str], tuple],
-        stamp: Callable[[str], int | None],
+        find: Callable[[str], Path | None],
     ) -> None:
         self.path = account.home / ".ai-agent-chats.json"
         self.lock = threading.Lock()
         self.read = read
-        self.stamp = stamp
+        self.find = find
+
+    def stamp(self, session: str) -> int | None:
+        path = self.find(session)
+        return path.stat().st_mtime_ns if path and path.is_file() else None
+
+    def has(self, session: str) -> bool:
+        return self.find(session) is not None
 
     def known(self) -> dict:
         stored = read_json(self.path, {})
@@ -552,7 +576,7 @@ class McpFile:
         self.path = path
 
     def servers(self) -> list[tuple[str, dict]]:
-        return sorted(((read_json(self.path, {}) or {}).get("mcpServers") or {}).items())
+        return sorted((read_object(self.path).get("mcpServers") or {}).items())
 
     def enabled(self) -> list[tuple[str, dict]]:
         return [(name, server) for name, server in self.servers() if server.get("enabled", True)]
@@ -607,6 +631,17 @@ def install_release(
     if wrong:
         return subprocess.CompletedProcess([], 1, "", wrong)
     return subprocess.CompletedProcess([], 0, f"installed {version}", "")
+
+
+# For a program that has no way of its own to name one.
+SKILL_IN_WORDS = 'Run the skill "{name}" ({path}) as it says.'
+SAID_IN_WORDS = re.compile(r'Run the skill "([\w.-]+)" \([^)]*/SKILL\.md\) as it says\.')
+
+
+def as_it_was_written(text: str) -> str:
+    """Takes SKILL_IN_WORDS back, for the person who wrote `/<skill>`."""
+    said = SAID_IN_WORDS.match(text)
+    return f"/{said[1]}{text[said.end() :]}" if said else text
 
 
 def with_the_skill_named(skills: Path, prompt: str, call: str) -> str:

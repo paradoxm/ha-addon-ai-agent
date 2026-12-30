@@ -12,6 +12,8 @@ esac
 
 root="${HOME}/.local/share/dsh"
 mkdir -p "${root}" "${HOME}/.local/bin"
+# Left by a restart in the middle of a download.
+rm -rf "${root}"/build-*
 fresh="$(mktemp -d "${root}/build-XXXXXX")"
 trap 'rm -rf "${fresh}"' EXIT
 

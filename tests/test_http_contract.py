@@ -131,6 +131,27 @@ def test_health_reports_the_choices_the_selectors_have_to_offer(addon, client):
     assert health["token_required"] is True
 
 
+@pytest.mark.parametrize(
+    ("settings", "ready"),
+    [
+        ('{"env": {"ANTHROPIC_API_KEY": "stub"}}', True),
+        ('{"apiKeyHelper": "/config/key.sh"}', True),
+        ('{"env": {"ANTHROPIC_API_KEY": ""}}', False),
+        ('{"env": "a mistake"}', False),
+        ("[]", False),
+    ],
+)
+def test_claude_code_on_a_key_of_its_own_needs_no_signing_in(
+    addon, client, monkeypatch, tmp_path, settings, ready
+):
+    file = tmp_path / "settings.json"
+    file.write_text(settings)
+    monkeypatch.setattr(addon.agent_claude, "SETTINGS_PATH", file)
+    monkeypatch.setattr(addon.agent_claude, "CREDENTIALS_PATH", tmp_path / "none")
+
+    assert client.get("/health?agent=claude").json["logged_in"] is ready
+
+
 def test_health_reports_that_nobody_has_signed_in_yet(addon, client):
     credentials = addon.agent_claude.HOME / ".claude" / ".credentials.json"
     assert not credentials.exists()

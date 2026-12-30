@@ -25,6 +25,7 @@ from agent_defaults import (
     must_be_signed_in,
     refresh_plugins,
     takes_messages,
+    tool_names,
 )
 from common import (
     ACTIVITY_KEPT,
@@ -169,19 +170,9 @@ def models() -> list[str]:
     return list(dict.fromkeys([NO_MODEL, *MODELS, DEFAULT_MODEL]))
 
 
-def tool_names(tools: list) -> list[str]:
-    names = [TOOL_ALIASES.get(tool, tool) for tool in tools]
-    unknown = [name for name in names if name not in TOOLS]
-    if unknown:
-        raise ApiError(
-            400, f"Antigravity has no tool {', '.join(unknown)}; it has {', '.join(TOOLS)}"
-        )
-    return names
-
-
 def check_job(job: dict) -> None:
     """Refuse at once what the turn would only trip over once it ran."""
-    tool_names(job.get("tools") or [])
+    tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
     model, effort = job.get("model") or NO_MODEL, job.get("effort")
     if model == NO_MODEL:
@@ -231,7 +222,11 @@ def turn_settings(job: dict) -> dict:
     if tools is None:
         always = () if job.get("lean") else ALLOWED_ACTIONS
     else:
-        always = tuple(action for name in tool_names(tools) for action in TOOLS[name])
+        always = tuple(
+            action
+            for name in tool_names(NAME, tools, TOOLS, TOOL_ALIASES)
+            for action in TOOLS[name]
+        )
         if not ALLOW_COMMANDS:
             always = tuple(action for action in always if action != "command(*)")
     rules["deny"] = list(dict.fromkeys([*(rules.get("deny") or []), *denied_paths()]))
@@ -257,7 +252,7 @@ def write_agent(job: dict, workdir: Path) -> str | None:
     bare = bool(job.get("lean")) or tools is not None
     if not bare and not job.get("system_prompt"):
         return None
-    listed = "".join(f"  - {name}\n" for name in tool_names(tools or []))
+    listed = "".join(f"  - {name}\n" for name in tool_names(NAME, tools or [], TOOLS, TOOL_ALIASES))
     # Named after what it says: turns asked the same way have the same command line, which is
     # what lets one of them take a process started ahead.
     rest = (
@@ -324,11 +319,6 @@ def can_wait(job: dict) -> bool:
     """Most of a short answer's wait is agy loading. Only in the console's folder, which every
     chat turn shares: any other turn has a folder of its own that does not exist yet."""
     return bool(job.get("chat")) and not job.get("command")
-
-
-def session_stamp(session: str) -> int | None:
-    path = transcript_path(session)
-    return path.stat().st_mtime_ns if path.is_file() else None
 
 
 def stream_steps(bookkeeping: Path) -> list[dict]:
@@ -466,7 +456,8 @@ def read_conversation(session: str) -> tuple:
     return turns, notices[-NOTICES_KEPT:]
 
 
-CHATS = Chats(ACCOUNT, read_conversation, session_stamp)
+CHATS = Chats(ACCOUNT, read_conversation, transcript_path)
+session_stamp = CHATS.stamp
 session_title = CHATS.title
 set_session_title = CHATS.set_title
 list_sessions = CHATS.listed

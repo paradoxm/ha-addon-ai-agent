@@ -11,6 +11,7 @@ import re
 import subprocess
 import threading
 import time
+import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from agent_defaults import (
     must_be_signed_in,
     refresh_plugins,
     takes_messages,
+    tool_names,
 )
 from common import (
     ACTIVITY_KEPT,
@@ -46,6 +48,7 @@ from common import (
     mcp_transport,
     read_lines,
     read_toml,
+    remembered,
     safe_name,
     share_of_window,
     with_the_skill_named,
@@ -128,16 +131,8 @@ def models() -> list[str]:
     return list(dict.fromkeys([NO_MODEL, *MODELS, DEFAULT_MODEL]))
 
 
-def tool_names(tools: list) -> set[str]:
-    names = {TOOL_ALIASES.get(tool, tool) for tool in tools}
-    unknown = sorted(names - set(TOOLS))
-    if unknown:
-        raise ApiError(400, f"{NAME} has no tool {', '.join(unknown)}; it has {', '.join(TOOLS)}")
-    return names
-
-
 def check_job(job: dict) -> None:
-    tool_names(job.get("tools") or [])
+    tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
     model = job.get("model") or NO_MODEL
     # Empty before the first look, and then there is nothing to judge by.
@@ -171,7 +166,7 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     if job.get("effort"):
         argv += ["--effort", job["effort"]]
     if job.get("lean") or job.get("tools") is not None:
-        named = tool_names(job.get("tools") or [])
+        named = tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
         off = EXTRAS if job.get("lean") else ()
         for feature in (*off, *(() if "shell" in named else ("shell_tool",))):
             argv += ["--disable", feature]
@@ -286,20 +281,12 @@ def context_of(payload: dict, bookkeeping: Path | None = None) -> dict | None:
 # --------------------------------------------------------------------------- #
 
 
+@remembered
 def transcript_path(session: str) -> Path | None:
     """`sessions/<year>/<month>/<day>/rollout-<when>-<id>.jsonl`."""
     if not SESSION_ID.fullmatch(session):
         return None
     return next((STATE / "sessions").glob(f"*/*/*/rollout-*-{session}.jsonl"), None)
-
-
-def session_stamp(session: str) -> int | None:
-    path = transcript_path(session)
-    return path.stat().st_mtime_ns if path else None
-
-
-def has_session(session: str) -> bool:
-    return transcript_path(session) is not None
 
 
 def read_conversation(session: str) -> tuple:
@@ -317,7 +304,9 @@ def read_conversation(session: str) -> tuple:
     return turns, []
 
 
-CHATS = Chats(ACCOUNT, read_conversation, session_stamp)
+CHATS = Chats(ACCOUNT, read_conversation, transcript_path)
+session_stamp = CHATS.stamp
+has_session = CHATS.has
 session_title = CHATS.title
 set_session_title = CHATS.set_title
 list_sessions = CHATS.listed
@@ -470,14 +459,23 @@ def set_mcp_enabled(name: str, enabled: bool) -> dict:
         raise ApiError(404, f"no such MCP server: {name}")
     if server.get("enabled", True) is enabled:
         return {"name": name, "enabled": enabled, "changed": False}
-    lines = CONFIG_PATH.read_text().splitlines(keepends=True)
+    text = CONFIG_PATH.read_text()
+    lines = text.splitlines(keepends=True)
     heads = {f"[mcp_servers.{name}]", f'[mcp_servers."{name}"]'}
     start = next((at for at, line in enumerate(lines) if line.split("#")[0].strip() in heads), None)
     if start is None:
         raise ApiError(409, f"{name} has no section of its own in {CONFIG_PATH}; change it there")
     after = range(start + 1, len(lines))
-    end = next((at for at in after if lines[at].startswith("[")), len(lines))
-    kept = [line for line in lines[start + 1 : end] if not re.match(r"enabled\s*=", line)]
+    end = next((at for at in after if lines[at].lstrip().startswith("[")), len(lines))
+    kept = [line for line in lines[start + 1 : end] if not re.match(r"\s*enabled\s*=", line)]
     changed = [*lines[: start + 1], f"enabled = {str(enabled).lower()}\n", *kept, *lines[end:]]
+    wanted = tomllib.loads(text)
+    wanted["mcp_servers"][name]["enabled"] = enabled
+    try:
+        as_wanted = tomllib.loads("".join(changed)) == wanted
+    except tomllib.TOMLDecodeError:
+        as_wanted = False
+    if not as_wanted:
+        raise ApiError(409, f"{CONFIG_PATH} is written in a way of its own; change {name} there")
     write_text_atomic(CONFIG_PATH, "".join(changed))
     return {"name": name, "enabled": enabled, "changed": True, "scope": "user"}

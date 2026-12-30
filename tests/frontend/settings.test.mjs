@@ -294,6 +294,18 @@ test("pressing the install button starts one", async () => {
     page.close();
 });
 
+test("an install that failed at once can be tried again", async () => {
+    let health = HEALTH;
+    const page = await openSettings({ health: () => health }, "tab-updates");
+    health = { ...HEALTH, update: { status: "failed", target: "latest", previous: "2.1.228", error: "no network" } };
+
+    await page.click(page.id("u-install"));
+
+    assert.match(page.text("#u-progress"), /no network/);
+    assert.equal(page.id("u-install").disabled, false);
+    page.close();
+});
+
 test("checking now asks the release channel rather than the cache", async () => {
     const page = await openSettings({}, "tab-updates");
     const before = page.requests.length;

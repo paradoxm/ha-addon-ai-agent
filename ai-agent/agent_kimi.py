@@ -28,6 +28,7 @@ from agent_defaults import (
     read_windows,
     refresh_plugins,
     takes_messages,
+    tool_names,
 )
 from common import (
     ACTIVITY_KEPT,
@@ -37,15 +38,18 @@ from common import (
     NOTICES_KEPT,
     OPTIONS,
     SESSION_ID,
+    SKILL_IN_WORDS,
     Account,
     ApiError,
     Chats,
     McpFile,
+    as_it_was_written,
     cached_version,
     github_release,
     install_release,
     read_lines,
     read_toml,
+    remembered,
     safe_name,
     share_of_window,
     tool_target,
@@ -97,6 +101,12 @@ DEFAULT_EFFORT = ""
 DEFAULT_PERMISSION_MODE = PERMISSION_MODES[0]
 # Its names for the tools are Claude Code's, but for this one.
 TOOL_ALIASES = {"WebFetch": "FetchURL"}
+TOOLS = (
+    *("Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "FetchURL"),
+    *("Agent", "AgentSwarm", "Skill", "TodoList", "TaskList", "TaskOutput", "TaskStop", "WaitFor"),
+    *("AskUserQuestion", "ExitPlanMode", "CronCreate", "CronDelete", "CronList"),
+    *("CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal", "mcp__*"),
+)
 # Its ids are a UUID with this before it, which the rest of the add-on never sees.
 PREFIX = "session_"
 
@@ -115,6 +125,7 @@ def models() -> list[str]:
 
 
 def check_job(job: dict) -> None:
+    tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
     model = job.get("model") or NO_MODEL
     if model not in models():
@@ -143,15 +154,14 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     if job.get("model") and job["model"] != NO_MODEL:
         argv += ["-m", job["model"]]
     # Its own `/skill:<name>` works in the terminal only.
-    call = 'Run the skill "{name}" ({path}) as it says.'
-    prompt = with_the_skill_named(SKILLS_DIR, job["prompt"], call)
+    prompt = with_the_skill_named(SKILLS_DIR, job["prompt"], SKILL_IN_WORDS)
     if resume:
         return [*argv, "-S", f"{PREFIX}{resume}"], prompt
     limited = bool(job.get("lean")) or job.get("tools") is not None
     if limited or job.get("system_prompt"):
         lines = ["---", "name: one-turn", "description: One turn of the AI Agent add-on."]
         if limited:
-            tools = [TOOL_ALIASES.get(tool, tool) for tool in job.get("tools") or []]
+            tools = tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
             lines.append(f"tools: {json.dumps(tools)}")
         system = job.get("system_prompt") or "You are a helpful assistant."
         path = agent_file(job)
@@ -242,19 +252,11 @@ def session_folder(session: str) -> Path | None:
     return next((STATE / "sessions").glob(f"*/{PREFIX}{session}"), None)
 
 
+@remembered
 def transcript_path(session: str) -> Path | None:
     folder = session_folder(session)
     path = folder / "agents" / "main" / "wire.jsonl" if folder else None
     return path if path and path.is_file() else None
-
-
-def session_stamp(session: str) -> int | None:
-    path = transcript_path(session)
-    return path.stat().st_mtime_ns if path else None
-
-
-def has_session(session: str) -> bool:
-    return transcript_path(session) is not None
 
 
 def read_conversation(session: str) -> tuple:
@@ -275,12 +277,16 @@ def read_conversation(session: str) -> tuple:
             role, parts = "assistant", [(record.get("event") or {}).get("part") or {}]
         said = [str(part.get("text") or "") for part in parts if part.get("type") == "text"]
         text = "\n".join(said).strip()
+        if role == "user":
+            text = as_it_was_written(text)
         if text:
             turns.append({"role": role, "text": text[:MAX_RESULT_CHARS], "at": at})
     return turns, notices[-NOTICES_KEPT:]
 
 
-CHATS = Chats(ACCOUNT, read_conversation, session_stamp)
+CHATS = Chats(ACCOUNT, read_conversation, transcript_path)
+session_stamp = CHATS.stamp
+has_session = CHATS.has
 session_title = CHATS.title
 set_session_title = CHATS.set_title
 list_sessions = CHATS.listed

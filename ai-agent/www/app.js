@@ -503,7 +503,6 @@
 
     function renderUpdate(health) {
         const state = health.update || {};
-        if (state.status === "running") updateRequested = false;
         renderUpdatePane(health, state);
         return renderUpdateBanner(health, state);
     }
@@ -819,10 +818,12 @@
             (t, index) => index >= later.length || !later.some((m) => t.text.includes(m.text)),
         );
         const lastUser = users[own];
+        // An agent may be told the prompt in other words, but not before its turn began.
+        const isPromptOf = (job) => Boolean(lastUser)
+            && (lastUser.text.trim() === (job.prompt || "").trim()
+                || Boolean(job.started_at) && new Date(lastUser.at) >= new Date(job.started_at));
         if (running && !running.command) {
-            if (!lastUser || lastUser.text.trim() !== (running.prompt || "").trim()) {
-                addTurn("user", running.prompt, running.created_at);
-            }
+            if (!isPromptOf(running)) addTurn("user", running.prompt, running.created_at);
             showPartial(
                 add(`working ${running.id} ${running.paused}`, () => workingElement(running)),
                 running.partial || "",
@@ -835,8 +836,7 @@
             if (failed.command) {
                 add(`failed ${failed.id}`, () => commandNotice(failed, false));
             } else {
-                const alreadyThere = lastUser && lastUser.text.trim() === (failed.prompt || "").trim();
-                if (!alreadyThere) addTurn("user", failed.prompt, failed.created_at);
+                if (!isPromptOf(failed)) addTurn("user", failed.prompt, failed.created_at);
                 const lost = said.filter((m) => !read(m));
                 for (const { text, at } of lost) addTurn("user", text, at);
                 const reason = failed.error || tr("The run failed.");
@@ -1891,9 +1891,9 @@
             // Returns as soon as the install has been started; progress is polled.
             await api(mine("update"), { method: "POST" });
         } catch (error) {
-            updateRequested = false;
             showError(tr("Could not start the update: {error}", { error: error.message }));
         }
+        updateRequested = false;
         loadHealth();
     });
 

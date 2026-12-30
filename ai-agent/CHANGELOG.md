@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.1
+
+- Claude Code on an API key can be written to in the console again: since 2.1.1 there was only
+  *Sign in*.
+- A download of DeepSeek that takes too long no longer leaves what it had on the disk.
+- An update that fails at once can be tried again without reloading the page.
+- `/skill` sent to Codex, Kimi Code or DeepSeek is shown once, and for the last two as it was
+  written.
+- Switching an MCP server of Codex can no longer break its `config.toml`, and a mistake in the
+  `mcp.json` of Kimi Code or DeepSeek is named instead of leaving them without servers.
+- Kimi Code, Qwen Code and DeepSeek refuse a tool they do not have, as the others did, and Qwen
+  Code a model its settings do not name.
+- A long list of conversations opens faster.
+
 ## 2.2.0
 
 - **DeepSeek can be signed in to with an account**, and not only with an API key: *Sign in* asks

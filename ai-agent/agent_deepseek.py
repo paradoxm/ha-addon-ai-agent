@@ -27,6 +27,7 @@ from agent_defaults import (
     read_windows,
     refresh_plugins,
     takes_messages,
+    tool_names,
 )
 from common import (
     ACTIVITY_KEPT,
@@ -36,12 +37,15 @@ from common import (
     NOTICES_KEPT,
     OPTIONS,
     SESSION_ID,
+    SKILL_IN_WORDS,
     Account,
     ApiError,
     Chats,
     McpFile,
+    as_it_was_written,
     cached_version,
     read_lines,
+    remembered,
     safe_name,
     share_of_window,
     tool_target,
@@ -100,7 +104,7 @@ DEFAULT_MODEL = str(OPTIONS.get("deepseek_model") or NO_MODEL)
 DEFAULT_EFFORT = str(OPTIONS.get("deepseek_effort") or "")
 DEFAULT_PERMISSION_MODE = str(OPTIONS.get("deepseek_access") or PERMISSION_MODES[0])
 # Claude Code's names for tools, which is what a caller of the API writes, and its own.
-TOOLS = {
+TOOL_ALIASES = {
     "Bash": "bash",
     "Read": "read",
     "Write": "write",
@@ -110,6 +114,13 @@ TOOLS = {
     "WebSearch": "web_search",
     "WebFetch": "web_fetch",
 }
+TOOLS = (
+    *TOOL_ALIASES.values(),
+    *("apply_patch", "read_image", "job_list", "job_output", "job_kill", "todo_write", "skill"),
+    *("subagent", "subagent_fork", "wait_agent", "list_agents", "send_message"),
+    *("create_goal", "get_goal", "update_goal", "list_mcp_resources"),
+    *("list_mcp_resource_templates", "read_mcp_resource", "mcp__*"),
+)
 # Parts of dsh that tell the model of themselves, whether or not it may use them.
 EXTRAS = (
     "agent-instructions",
@@ -177,7 +188,11 @@ def models() -> list[str]:
 
 
 def check_job(job: dict) -> None:
+    tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     must_be_signed_in(NAME, HINTS, signed_in())
+    if not job.get("lean"):
+        # A broken file is said to be one, and not taken for a file with no servers.
+        MCP.servers()
     model = job.get("model") or NO_MODEL
     if model not in models():
         raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(models())}")
@@ -219,7 +234,7 @@ def patch(job: dict) -> list[dict]:
         # A single turn is made for a key, and has these switched off.
         parts = ("credentials", "authorization", "deepseek-account")
         rows += [{"id": part, "disabled": False} for part in parts]
-    allowed = [TOOLS.get(tool, tool) for tool in job.get("tools") or []]
+    allowed = tool_names(NAME, job.get("tools") or [], TOOLS, TOOL_ALIASES)
     if job.get("lean"):
         idle = [part for part, tools in TOOL_PARTS.items() if not tools.intersection(allowed)]
         persona = {"includeHarnessIdentity": False, "personaPrefix": system}
@@ -242,8 +257,7 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     if resume:
         move_session(resume, workdir)
         argv += ["--session-id", f"{PREFIX}{resume}"]
-    call = 'Run the skill "{name}" ({path}) as it says.'
-    return argv, with_the_skill_named(SKILLS_DIR, job["prompt"], call)
+    return argv, with_the_skill_named(SKILLS_DIR, job["prompt"], SKILL_IN_WORDS)
 
 
 def move_session(session: str, workdir: Path) -> None:
@@ -353,19 +367,11 @@ def context_of(payload: dict, bookkeeping: Path | None = None) -> dict | None:
 # --------------------------------------------------------------------------- #
 
 
+@remembered
 def transcript_path(session: str) -> Path | None:
     if not SESSION_ID.fullmatch(session):
         return None
     return next(SESSIONS.glob(f"*/{PREFIX}{session}/session.v*.jsonl"), None)
-
-
-def session_stamp(session: str) -> int | None:
-    path = transcript_path(session)
-    return path.stat().st_mtime_ns if path else None
-
-
-def has_session(session: str) -> bool:
-    return transcript_path(session) is not None
 
 
 def read_conversation(session: str) -> tuple:
@@ -388,12 +394,16 @@ def read_conversation(session: str) -> tuple:
             continue
         said = [str(part.get("text") or "") for part in parts if part.get("type") == "text"]
         text = "\n".join(said).strip()
+        if role == "user":
+            text = as_it_was_written(text)
         if text:
             turns.append({"role": role, "text": text[:MAX_RESULT_CHARS], "at": at})
     return turns, notices[-NOTICES_KEPT:]
 
 
-CHATS = Chats(ACCOUNT, read_conversation, session_stamp)
+CHATS = Chats(ACCOUNT, read_conversation, transcript_path)
+session_stamp = CHATS.stamp
+has_session = CHATS.has
 session_title = CHATS.title
 set_session_title = CHATS.set_title
 list_sessions = CHATS.listed
@@ -439,7 +449,8 @@ def refresh_available() -> str | None:
 
 def install(target: str) -> subprocess.CompletedProcess:
     return subprocess.run(  # noqa: S603 - our own script
-        [INSTALLER, VERSION],
+        # It ends the download too, and lets the script clean up. subprocess would end neither.
+        ["/usr/bin/timeout", "850", INSTALLER, VERSION],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

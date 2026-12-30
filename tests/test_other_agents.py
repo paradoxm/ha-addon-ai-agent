@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import shutil
+import subprocess
 import tarfile
 import tomllib
 from pathlib import Path
@@ -14,9 +15,9 @@ from pathlib import Path
 import agents
 import common
 import pytest
-from conftest import wait_until
+from conftest import ADDON_DIR, wait_until
 
-DEEPSEEK = agents.AGENTS["deepseek"]._module
+CODEX, QWEN, DEEPSEEK = (agents.AGENTS[name]._module for name in ("codex", "qwen", "deepseek"))
 SESSION = "11111111-2222-4333-8444-555555555555"
 
 
@@ -810,3 +811,86 @@ def test_a_skill_named_in_the_prompt_is_run_by_an_agent_with_another_way_to_name
         assert turn_of(agent, prompt=asked)[1] == said.replace("{folder}", str(folder))
     finally:
         shutil.rmtree(folder)
+
+
+@pytest.mark.parametrize("agent", ["kimi", "deepseek"])
+def test_a_skill_put_in_other_words_is_shown_as_it_was_asked_for(client, agent):
+    folder = agents.AGENTS[agent].SKILLS_DIR / "lamps"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("---\nname: lamps\n---\n")
+    try:
+        session = ask(client, agent, prompt="/lamps now")["session_id"]
+    finally:
+        shutil.rmtree(folder)
+
+    turns, _ = agents.AGENTS[agent].read_conversation(session)
+    assert turns[0]["text"] == "/lamps now"
+    assert agents.AGENTS[agent].session_title(session) == "/lamps now"
+
+
+@pytest.mark.parametrize("agent", ["qwen", "kimi", "deepseek"])
+def test_a_misspelt_tool_is_refused_and_not_left_out_in_silence(client, agent):
+    answer = refused(client, agent, tools=["Websearch"])
+
+    assert answer.status == 400 and "has no tool Websearch" in answer.json["error"]
+    assert refused(client, agent, tools=["WebSearch", "mcp__lamp__light"]).status == 201
+
+
+def test_qwen_refuses_a_model_its_settings_do_not_name(client, file_kept):
+    # With none named there is nothing to judge by.
+    chosen = {"security": {"auth": {"selectedType": "openai"}}}
+    file_kept(QWEN.SETTINGS_PATH, json.dumps(chosen))
+    assert refused(client, "qwen", model="haiku").status == 201
+
+    offered = {**chosen, "modelProviders": {"openai": [{"id": "qwen-stub"}]}}
+    file_kept(QWEN.SETTINGS_PATH, json.dumps(offered))
+    assert "has no model 'haiku'" in refused(client, "qwen", model="haiku").json["error"]
+    assert refused(client, "qwen", model="qwen-stub").status == 201
+
+
+def test_a_broken_file_of_mcp_servers_is_said_to_be_broken(client, file_kept):
+    file_kept(DEEPSEEK.MCP_CONFIG_PATH, '{"mcpServers": {},}')
+
+    for answer in (client.get("/mcp?agent=deepseek"), refused(client, "deepseek")):
+        assert answer.status == 409 and "mcp.json is not valid JSON" in answer.json["error"]
+    # A lean turn has no servers in any case.
+    assert refused(client, "deepseek", lean=True).status == 201
+
+
+def test_codex_switches_a_server_whose_section_is_indented(client, file_kept):
+    on = "  enabled = true\n"
+    text = f"[mcp_servers.a]\n  command = 'x'\n{on}  [mcp_servers.b]\n{on}"
+    file_kept(CODEX.CONFIG_PATH, text)
+
+    answer = client.send_json("POST", "/mcp/a?agent=codex", {"enabled": False})
+
+    assert answer.json["changed"] is True
+    servers = tomllib.loads(CODEX.CONFIG_PATH.read_text())["mcp_servers"]
+    assert servers == {"a": {"command": "x", "enabled": False}, "b": {"enabled": True}}
+
+
+@pytest.mark.parametrize("own_way", ['"enabled" = true', 'note = """\nenabled = true\n"""'])
+def test_codex_leaves_alone_a_file_it_would_break(client, file_kept, own_way):
+    text = f"[mcp_servers.a]\ncommand = 'x'\n{own_way}\n"
+    file_kept(CODEX.CONFIG_PATH, text)
+
+    answer = client.send_json("POST", "/mcp/a?agent=codex", {"enabled": False})
+
+    assert answer.status == 409 and CODEX.CONFIG_PATH.read_text() == text
+
+
+def test_a_download_of_deepseek_cut_short_leaves_nothing_on_the_disk(tmp_path):
+    curl = tmp_path / "curl"
+    curl.write_text("#!/bin/sh\nsleep 20\n")
+    curl.chmod(0o755)
+    root = tmp_path / ".local" / "share" / "dsh"
+    (root / "build-before").mkdir(parents=True)
+
+    done = subprocess.run(  # noqa: S603 - our own script
+        ["/usr/bin/timeout", "1", ADDON_DIR / "deepseek-install", DEEPSEEK.VERSION],
+        env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"},
+        timeout=15,
+        check=False,
+    )
+
+    assert done.returncode == 124 and not list(root.iterdir())

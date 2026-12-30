@@ -1081,7 +1081,13 @@ def models() -> list[str]:
 
 
 def signed_in(force: bool = False) -> bool:
-    return CREDENTIALS_PATH.is_file()
+    """An API key instead of a plan is named in its settings, and signs nobody in."""
+    settings = read_json(SETTINGS_PATH, {})
+    settings = settings if isinstance(settings, dict) else {}
+    env = settings.get("env")
+    env = env if isinstance(env, dict) else {}
+    own_key = any(env.get(name) for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
+    return CREDENTIALS_PATH.is_file() or own_key or bool(settings.get("apiKeyHelper"))
 
 
 def prepare() -> None:

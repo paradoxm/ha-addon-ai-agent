@@ -663,6 +663,21 @@ test("and it can be removed, even though it never started", async () => {
     page.close();
 });
 
+test("a prompt the agent was told in other words is shown once", async () => {
+    const job = { id: "job-1", prompt: "/lamps now", created_at: "2026-08-12T10:00:00+00:00", started_at: "2026-08-12T10:00:05+00:00" };
+    const told = (at) => [{ role: "user", text: "$lamps now", at }];
+    for (const [at, shown] of [["2026-08-12T10:00:06+00:00", 1], ["2026-08-12T09:00:00+00:00", 2]]) {
+        for (const chat of [
+            { pending: [{ ...job, status: "running", partial: "" }] },
+            { failed: { ...job, status: "failed", error: "it broke" } },
+        ]) {
+            const page = await bootConsole({ chat: { ...CHAT, turns: told(at), ...chat } });
+            assert.equal(page.$$(".turn--user").length, shown, JSON.stringify([at, chat]));
+            page.close();
+        }
+    }
+});
+
 test("one failed request does not stop the page following a reply", async () => {
     let asked = 0;
     const page = await bootConsole({

@@ -44,10 +44,10 @@ RUN for agent in claude:2001 antigravity:2002 codex:2003 qwen:2004 kimi:2005 dee
 COPY nginx.conf /etc/nginx/nginx.conf.template
 COPY www /www
 COPY *.py run.sh shell.sh /
-COPY deepseek-login /usr/local/bin/
+COPY deepseek-login deepseek-install /usr/local/bin/
 # Claude Code reads these before anything a user or a project says.
 COPY claude-code /etc/claude-code
-RUN chmod a+x /run.sh /shell.sh /usr/local/bin/deepseek-login
+RUN chmod a+x /run.sh /shell.sh /usr/local/bin/deepseek-{login,install}
 
 # Supervisor maps an unhealthy container to a restart when the add-on's Watchdog
 # option is on, and since the `watchdog:` URL in config.yaml became obsolete this is

@@ -43,7 +43,7 @@ def turn_of():
         return agents.AGENTS[agent].turn({"id": "job", "prompt": "hi", **job}, common.DATA, resume)
 
     yield made
-    for path in common.DATA.glob("tmp-*/*-job.md"):
+    for path in common.DATA.glob("tmp-*/*-job.*"):
         path.unlink()
 
 
@@ -71,7 +71,7 @@ def file_kept():
 # what every one of them has to get right
 # --------------------------------------------------------------------------- #
 
-OTHERS = ("codex", "qwen", "kimi")
+OTHERS = ("codex", "qwen", "kimi", "deepseek")
 
 
 @pytest.mark.parametrize("agent", OTHERS)
@@ -139,8 +139,7 @@ def test_an_empty_stream_is_no_outcome(agent, tmp_path):
 def test_nobody_signed_in_is_said_at_once(client, file_kept, agent, path, text):
     if agent == "codex":
         file_kept(agents.AGENTS[agent].AUTH_PATH, None)
-    module = __import__("agent_deepseek") if agent == "deepseek" else agents.AGENTS[agent]
-    file_kept(getattr(module, path), text)
+    file_kept(getattr(agents.AGENTS[agent], path), text)
 
     answer = refused(client, agent)
 
@@ -197,6 +196,7 @@ SERVER = {"command": "npx", "args": ["thing"]}
         ),
         ("qwen", "SETTINGS_PATH", json.dumps({"mcpServers": {"lamp": SERVER}, "ui": {"a": 1}})),
         ("kimi", "MCP_CONFIG_PATH", json.dumps({"mcpServers": {"lamp": SERVER}, "x": 1})),
+        ("deepseek", "MCP_CONFIG_PATH", json.dumps({"mcpServers": {"lamp": SERVER}, "x": 1})),
     ],
 )
 def test_an_mcp_server_is_switched_off_and_on_and_nothing_else_is_touched(
@@ -616,47 +616,134 @@ def test_what_went_wrong_with_kimi_is_shown_beside_the_conversation(client, stub
 # --------------------------------------------------------------------------- #
 
 
-def test_deepseek_is_claude_code_with_an_address_a_key_and_a_home_of_its_own(addon):
-    DEEPSEEK.prepare()
-    settings = json.loads(DEEPSEEK.SETTINGS_PATH.read_text())
-
-    assert settings["env"]["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert settings["apiKeyHelper"] == f"cat {DEEPSEEK.HOME}/.deepseek-key"
-    assert DEEPSEEK.HOME != addon.agent_claude.HOME
-    claude = addon.agent_claude.SETTINGS_PATH
-    assert not claude.exists() or "deepseek" not in claude.read_text()
-    # The key is in the one file, and not in what others may read.
-    argv, stdin = DEEPSEEK.turn({"id": "job", "prompt": "hi"}, common.DATA, None)
-    assert "sk-stub" not in f"{settings} {argv} {stdin} {DEEPSEEK.ACCOUNT.env}"
+def rows_of(argv) -> dict:
+    """What the turn changes of dsh, by the name of the part."""
+    rows = json.loads(Path(argv[argv.index("--patch") + 1]).read_text())
+    return {row.get("id", "insert"): row for row in rows}
 
 
-def test_what_the_user_set_for_deepseek_stays_and_where_it_goes_is_put_back(file_kept):
-    mine = {"env": {"MINE": "1", "ANTHROPIC_BASE_URL": "https://elsewhere"}, "permissions": {}}
-    file_kept(DEEPSEEK.SETTINGS_PATH, json.dumps(mine))
+def test_a_turn_of_deepseek_tells_nobody_more_than_it_has_to(turn_of, file_kept):
+    server = {"command": "npx", "args": ["thing"], "env": {"TOKEN": "x"}}
+    away = {"url": "http://lamp/mcp"}
+    servers = {"lamp": server, "off": {**server, "enabled": False}, "far": away}
+    file_kept(DEEPSEEK.MCP_CONFIG_PATH, json.dumps({"mcpServers": servers}))
 
-    DEEPSEEK.prepare()
+    argv, stdin = turn_of("deepseek", prompt="the secret prompt")
+    rows = rows_of(argv)
 
-    settings = json.loads(DEEPSEEK.SETTINGS_PATH.read_text())
-    assert settings["env"]["MINE"] == "1" and settings["permissions"] == {}
-    assert "deepseek" in settings["env"]["ANTHROPIC_BASE_URL"]
+    assert "secret" not in str(argv) and stdin == "the secret prompt"
+    assert rows["session-log-deepseek"]["config"] == {"enabled": False}
+    assert rows["session-telemetry-otel"]["disabled"] is True
+    assert "sk-stub" not in f"{argv} {rows} {DEEPSEEK.ACCOUNT.env}"
+    given = [row["config"] for row in rows["insert"]["insert"]]
+    assert given == [
+        {"serverName": "far", "transport": "streamable-http", "url": "http://lamp/mcp"}
+        | {"headers": {}},
+        {"serverName": "lamp", "transport": "stdio", **server},
+    ]
 
 
-def test_settings_of_deepseek_with_a_typo_do_not_stop_the_add_on(file_kept, capsys):
-    file_kept(DEEPSEEK.SETTINGS_PATH, "{oops")
+def test_what_a_turn_of_deepseek_left_in_a_file_is_gone_after_it(client):
+    """The secrets of the MCP servers are in it."""
+    assert ask(client, "deepseek")["status"] == "done"
 
-    DEEPSEEK.prepare()
-
-    assert DEEPSEEK.SETTINGS_PATH.read_text() == "{oops"
-    assert "left as they are" in capsys.readouterr().out
+    assert not list(DEEPSEEK.ACCOUNT.tmp.glob("dsh-*"))
 
 
 @pytest.mark.parametrize(
-    ("asked", "given"), [("deepseek-v4-pro", "opus"), ("deepseek-flash", "sonnet")]
+    ("asked", "given"),
+    [
+        ({}, ("deepseek-flash", "high")),
+        ({"model": "deepseek-v4-pro", "effort": "xhigh"}, ("deepseek-v4-pro", "max")),
+        ({"model": "default", "effort": "low"}, ("deepseek-flash", "low")),
+    ],
 )
-def test_a_deepseek_model_goes_by_the_name_claude_code_knows(asked, given):
-    argv, _ = DEEPSEEK.turn({"id": "job", "prompt": "hi", "model": asked}, common.DATA, None)
+def test_deepseek_is_asked_for_a_model_and_a_level_it_has(turn_of, asked, given):
+    argv, _ = turn_of("deepseek", **asked)
 
-    assert argv[argv.index("--model") + 1] == given
+    route = rows_of(argv)["agent-default-model"]["config"]
+    assert (route["model"], route["reasoningEffort"]) == given
+
+
+def test_a_lean_turn_of_deepseek_has_the_prompt_and_the_tools_of_its_caller_only(turn_of):
+    argv, _ = turn_of("deepseek", lean=True, tools=["WebSearch"], system_prompt="Be brief.")
+    rows = rows_of(argv)
+
+    assert rows["tool-registry-native"]["config"] == {"allow": ["web_search"]}
+    assert rows["system-prompt"]["config"] == {
+        "includeHarnessIdentity": False,
+        "personaPrefix": "Be brief.",
+    }
+    # What dsh says of itself and of tools that are not there is no part of it either.
+    off = {name for name, row in rows.items() if row.get("disabled")}
+    assert {"skill", "agent-instructions", "tool-bash", "tool-fs"} <= off
+    assert "tool-web" not in off
+    assert "insert" not in rows
+
+
+def test_a_template_in_a_prompt_does_not_end_a_turn_of_deepseek(turn_of):
+    """dsh takes two braces for a variable of its own, and Home Assistant's templates have them."""
+    argv, _ = turn_of("deepseek", system_prompt="Use {{ states('x') }} and {{{a}}}.")
+
+    system = rows_of(argv)["system-prompt"]["config"]["personaSuffix"]
+    assert "{{" not in system and "states('x')" in system
+    assert "tool-registry-native" not in rows_of(argv)
+
+
+def test_a_job_carries_on_a_conversation_of_deepseek_from_another_folder(client):
+    first = ask(client, "deepseek")
+    second = ask(client, "deepseek", resume=first["session_id"], prompt="more")
+    third = ask(client, "deepseek", resume=first["session_id"], prompt="and more")
+
+    assert [each["status"] for each in (first, second, third)] == ["done"] * 3
+    assert len(list(DEEPSEEK.SESSIONS.glob(f"*/session-{first['session_id']}"))) == 1
+    assert all(any(folder.iterdir()) for folder in DEEPSEEK.SESSIONS.iterdir())
+    turns, _ = DEEPSEEK.read_conversation(first["session_id"])
+    assert [turn["text"] for turn in turns if turn["role"] == "user"] == ["hi", "more", "and more"]
+
+
+def test_a_conversation_nobody_has_is_not_carried_on(turn_of):
+    argv, _ = turn_of("deepseek", resume=SESSION)
+
+    assert argv[-1] == f"session-{SESSION}"
+
+
+def test_what_deepseek_was_not_allowed_is_named(client, stub_behaviour):
+    stub_behaviour("STUB_CLI_DENY", "1")
+
+    done = ask(client, "deepseek", permission_mode="read-only")
+
+    assert done["refused"] == ["bash"]
+
+
+def test_a_failure_of_dsh_itself_is_the_outcome(tmp_path):
+    (tmp_path / "stream.jsonl").write_text('{"type":"error","message":"no such profile"}\n')
+
+    outcome = DEEPSEEK.stream_result(tmp_path)
+
+    assert outcome["is_error"] and outcome["result"] == "no such profile"
+
+
+def test_what_went_wrong_with_deepseek_is_shown_beside_the_conversation(client, stub_behaviour):
+    stub_behaviour("STUB_CLI_FAIL", "1")
+    session = ask(client, "deepseek", chat=True)["session_id"]
+
+    turns, notices = DEEPSEEK.read_conversation(session)
+
+    assert [turn["role"] for turn in turns] == ["user"]
+    assert [notice["text"] for notice in notices] == ["the model is overloaded"]
+
+
+def test_deepseek_is_installed_in_the_version_the_add_on_was_tried_with(monkeypatch, tmp_path):
+    installer = tmp_path / "install"
+    installer.write_text('#!/bin/sh\necho "installed $1 into $HOME"\n')
+    installer.chmod(0o755)
+    monkeypatch.setattr(DEEPSEEK, "INSTALLER", str(installer))
+
+    done = DEEPSEEK.install("latest")
+
+    assert done.stdout == f"installed {DEEPSEEK.VERSION} into {DEEPSEEK.HOME}\n"
+    assert DEEPSEEK.refresh_available() == DEEPSEEK.VERSION
 
 
 def test_an_agent_without_an_allowance_says_so_and_is_not_held_back(client):

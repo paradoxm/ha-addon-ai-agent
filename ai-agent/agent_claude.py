@@ -49,8 +49,7 @@ from common import (
 
 NAME = "Claude Code"
 ABOUT = "Anthropic. A Claude plan or an API key."
-# agent_deepseek.py runs a second copy of this module, under a user of its own.
-ACCOUNT = Account(globals().get("WHOSE", "claude"))
+ACCOUNT = Account("claude")
 HOME = ACCOUNT.home
 CHAT_DIR = ACCOUNT.chat_dir
 SKILLS_DIR = HOME / ".claude" / "skills"

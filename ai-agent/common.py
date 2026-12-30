@@ -134,7 +134,7 @@ def read_lines(path: Path, containing: str = "") -> Iterator[dict]:
                 yield record
 
 
-def write_json(path: Path, data: dict) -> None:
+def write_json(path: Path, data: dict | list) -> None:
     """Atomic: a poller reads either the old file or the new one, never half.
 
     `Path.write_text` truncates first, so a concurrent reader saw partial JSON —
@@ -373,7 +373,15 @@ def is_newer(candidate: str | None, current: str | None) -> bool:
     if not candidate or not current:
         return False
     try:
-        parse = lambda value: tuple(int(part) for part in value.split("."))  # noqa: E731
+        # A trial build, "1.2.0-rc.3", comes before the release it is a trial of.
+        def parse(value: str) -> tuple:
+            release, _, trial = value.partition("-")
+            parts = [int(part) for part in re.findall(r"[0-9]+", trial)]
+            return tuple(int(part) for part in release.split(".")), not trial, parts
+
+        # Nobody is moved from a release to a trial.
+        if "-" in candidate and "-" not in current:
+            return False
         return parse(candidate) > parse(current)
     except ValueError:
         return False
@@ -535,6 +543,44 @@ class Chats:
             )
         sessions.sort(key=lambda each: each["updated_at"], reverse=True)
         return sessions
+
+
+class McpFile:
+    """The MCP servers of a CLI that keeps them as Claude Code does, in a file of their own."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def servers(self) -> list[tuple[str, dict]]:
+        return sorted(((read_json(self.path, {}) or {}).get("mcpServers") or {}).items())
+
+    def enabled(self) -> list[tuple[str, dict]]:
+        return [(name, server) for name, server in self.servers() if server.get("enabled", True)]
+
+    def listed(self) -> list:
+        return [
+            {
+                "name": name,
+                "scope": "user",
+                "transport": mcp_transport(server),
+                "summary": mcp_summary(server),
+                "enabled": server.get("enabled", True),
+            }
+            for name, server in self.servers()
+        ]
+
+    def set_enabled(self, name: str, enabled: bool) -> dict:
+        safe_name(name)
+        with SETTINGS_LOCK:
+            config = read_object(self.path)
+            server = (config.get("mcpServers") or {}).get(name)
+            if server is None:
+                raise ApiError(404, f"no such MCP server: {name}")
+            if server.get("enabled", True) is enabled:
+                return {"name": name, "enabled": enabled, "changed": False}
+            server["enabled"] = enabled
+            write_json(self.path, config)
+        return {"name": name, "enabled": enabled, "changed": True, "scope": "user"}
 
 
 def github_release(url: str, tag: re.Pattern[str]) -> tuple[str, dict[str, dict]]:

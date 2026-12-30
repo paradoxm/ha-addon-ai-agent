@@ -60,7 +60,7 @@ page, which asks which agents you want.
 ![Choosing the agents](docs/agents.png)
 
 It takes 4 GB of memory or more, an x86-64 or ARM64 machine, and an account or a key for each
-agent. Claude Code and DeepSeek also need a processor with AVX:
+agent. Claude Code also needs a processor with AVX:
 [how to check](ai-agent/DOCS.md#hardware-requirements).
 
 ## Before you give it to others

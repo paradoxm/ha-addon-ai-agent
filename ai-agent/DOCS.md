@@ -12,8 +12,10 @@ terminal, and an HTTP API for sending prompts and collecting the results:
 | **Kimi Code** | Moonshot AI | a Kimi account with a plan |
 | **DeepSeek** | DeepSeek | an API key, paid by use |
 
-DeepSeek has no program of its own: its models are run by Claude Code, a second copy of it that
-is pointed at DeepSeek and knows nothing of your Claude account.
+DeepSeek is run by DeepSeek Harness, a program of its own maker that is still a preview. The add-on
+installs the version it was tried with, and a newer one comes with an update of the add-on. It
+brings Node.js along and takes about 700 MB. DeepSeek sells no plan: an account and a key are paid
+from the same balance.
 
 You choose which of them to have. Those that are on work at the same time. Each has its own
 sign-in, its own conversations, its own allowance and its own updates, and runs as its own Unix
@@ -24,7 +26,7 @@ mapped, and nothing else needs filesystem access.
 
 ## Hardware requirements
 
-**Check this before installing.** Claude Code, and DeepSeek with it, ships as a native binary that
+**Check this before installing.** Claude Code ships as a native binary that
 requires the **AVX** instruction set; the others run on any x86-64 or ARM64 machine. Without it the binary is killed the moment
 it starts, and [Anthropic documents no
 workaround](https://code.claude.com/docs/en/troubleshoot-install#illegal-instruction).
@@ -41,8 +43,7 @@ subagents, so a 2 GB box will not do.
 ### What lacking AVX looks like
 
 Running `claude` prints `Illegal instruction (core dumped)`, and the add-on log says at
-start: `This CPU reports no AVX support, so Claude Code and DeepSeek cannot run
-here.` Through the job API the same failure appears as `"exit_code": -4`. The others keep working.
+start: `This CPU reports no AVX support, so Claude Code cannot run here.` Through the job API the same failure appears as `"exit_code": -4`. The others keep working.
 
 ### Which processors are affected
 
@@ -121,8 +122,7 @@ the agent's own sessions, so a conversation started here continues in the termin
 - The reply streams in as it is written. **Cancel** on the in-flight reply stops it,
   which is what `Esc` does in the terminal.
 - Sending while Claude Code is still answering adds the message to that answer: it is read
-  after the tool call under way, and until then it is listed under the composer. DeepSeek does
-  the same. For the other agents, after `/compact`, or with another model, effort or permission
+  after the tool call under way, and until then it is listed under the composer. For the other agents, after `/compact`, or with another model, effort or permission
   mode chosen, the message is **queued** as a turn of its own. Queued messages
   are listed under the composer in the order they will run, and each belongs to the
   conversation it was written in, whichever one is open by the time its turn comes.
@@ -135,12 +135,12 @@ the agent's own sessions, so a conversation started here continues in the termin
   no headless form: a conversation with nothing to resume simply is a new one.
 - The **magnifier** opens the conversation list with a filter box. Opening one is
   `/resume`. A conversation can be renamed there, or by clicking the name in the
-  header. Claude Code and DeepSeek keep the name in their own transcript; for the others the
+  header. Claude Code keeps the name in its own transcript; for the others the
   add-on keeps it, and their list holds the conversations started through this add-on. The **bin** removes one for good, and asks first: it
   becomes a red tick, and only the second press deletes. A conversation with a
   turn in flight is refused — that transcript is open in the CLI.
 - Under the transcript is **how much of the context window is left**. Past 50% a
-  **Compact** button appears and runs `/compact`; Codex and Kimi Code compact by themselves and have
+  **Compact** button appears and runs `/compact`; Codex, Kimi Code and DeepSeek compact by themselves and have
   no such button. Where the agent does not report the
   figure, the button appears once the conversation is long.
 - Beside it, a count of **unread notices**: what the CLI reported alongside the
@@ -169,14 +169,15 @@ agent on show:
   that is holding work up, whatever figure that is at.
 - **Skills** — everything below.
 - **Permissions** — the agent's settings file, validated as JSON before it is saved:
-  `~/.claude/settings.json`, `~/.gemini/antigravity-cli/settings.json` and the like. Codex has
-  only its **Config**.
-- **MCP** — every configured server with a switch. For Claude Code and DeepSeek, switching one off
+  `~/.claude/settings.json`, `~/.gemini/antigravity-cli/settings.json` and the like. Codex,
+  Kimi Code and DeepSeek have only their **Config**.
+- **MCP** — every configured server with a switch. For Claude Code, switching one off
   runs `claude mcp remove` and keeps the definition in the agent's home, and switching
   it on puts it back; the others have a switch of their own, which is used as it is. The list
   shows the name, the transport and the command or address — never an `env`, a header or a
   URL's query string, which is where keys live. Add a server in the terminal with
-  the command the tab names.
+  the command the tab names; DeepSeek has a file instead, `~/.dsh/mcp.json`, written as
+  `{"mcpServers": {"name": {"command": "…", "args": []}}}` or with a `url`.
 - **Memory** — the instructions read before every conversation here: `CLAUDE.md`,
   `GEMINI.md`, `QWEN.md` or `AGENTS.md` in the agent's own folder.
 - **Config** — the agent's own configuration file, such as `~/.claude.json` or
@@ -221,7 +222,7 @@ the agents load. Uploading a name that already exists replaces it.
 ### How the agents find them
 
 An uploaded skill goes to every agent that is on, each with a copy of its own, because none can
-open another's folder: `~/.claude/skills/<name>/` for Claude Code and DeepSeek,
+open another's folder: `~/.claude/skills/<name>/` for Claude Code, `~/.dsh/skills/<name>/` for DeepSeek,
 `~/.qwen/skills/<name>/` for Qwen Code, `~/.kimi-code/skills/<name>/` for Kimi Code and
 `~/.agents/skills/<name>/` for the rest. An agent
 switched on later gets the skills all the others have. The list shows the agent on show; deleting
@@ -265,8 +266,8 @@ into them at the first start.
 | `codex_permission_mode` | `danger-full-access` | Or `read-only`. See below. |
 | `qwen_permission_mode` | `auto-edit` | `auto-edit`, `default` or `plan`. |
 | `deepseek_model` | `default` | `deepseek-flash`, which is the default, or `deepseek-v4-pro`. |
-| `deepseek_effort` | `medium` | The same five levels. |
-| `deepseek_permission_mode` | `manual` | As for Claude Code, without `auto`. |
+| `deepseek_effort` | `medium` | The same five levels. DeepSeek has three: `medium` is taken as `high`, and `xhigh` as `max`. |
+| `deepseek_access` | `danger-full-access` | Or `read-only`. See below. |
 | `timeout_minutes` | `90` | A run past this is killed and the job marked failed. |
 | `synced_plugins` | `false` | Claude Code only. Plugins claude.ai syncs to the account stay disabled unless switched on by hand with `claude plugin enable <name>@synced`. `true` leaves them as they come. |
 | `max_parallel` | `5` | How many turns run at once. Different conversations run side by side; one conversation's turns still run in order. `1` is the old one-at-a-time queue. |
@@ -288,8 +289,8 @@ read and write files as its own unprivileged user, inside this container. All bu
 run commands too. **Antigravity may run commands only with `antigravity_allow_commands` on**, which
 a skill that runs scripts needs. Everything else, such as an MCP tool, needs a rule in
 **Settings → Permissions**. Claude Code cannot be told to skip its permission checks here.
-**Codex and Kimi Code ask about nothing**: Codex's own sandbox does not work inside a container, so
-its choice is between `danger-full-access`, which is Codex's name for doing without it, and
+**Codex, Kimi Code and DeepSeek ask about nothing**: the sandboxes of Codex and DeepSeek do not work
+here, so their choice is between `danger-full-access`, which is their name for doing without it, and
 `read-only`, which runs no commands at all; Kimi Code has one mode for work that nobody watches.
 What holds them is the Unix user, as [Security](#security) says, and not their own rules. To
 allow a job less, name its `tools`, or send `lean`.
@@ -471,7 +472,7 @@ it is `failed`. `messages` in the job lists them, and `heard` says which the age
 `request_id`: when its answer is lost, look in `messages` before sending again.
 
 It is refused with `409` and a `code`: `not_running` when the job has ended, is just ending or is
-being stopped, and `not_supported` for any agent but Claude Code and DeepSeek, a `lean` job without `tools` and `/compact`. After either,
+being stopped, and `not_supported` for any agent but Claude Code, a `lean` job without `tools` and `/compact`. After either,
 send the message as the next turn. A job may still be `running` for a while after it stopped
 taking messages, when it left work in the background.
 
@@ -679,7 +680,7 @@ What that does not cover:
   code you are choosing to run.** Permission modes and allowed tools shape what an agent does by
   default; they are **not a security boundary**.
 - **Command lines are visible to every user of a container.** The add-on keeps prompts off them.
-  Switching an MCP server of Claude Code or DeepSeek back on passes its definition, secrets included, on a
+  Switching an MCP server of Claude Code back on passes its definition, secrets included, on a
   command line for a moment.
 
 The terminals ask for no password and are reachable only through Home Assistant ingress, which is restricted to the Supervisor's address. Nothing outside
@@ -731,7 +732,11 @@ which are downloaded again after a restore.
   the others keep the container looking alive.
 - **`--bare` is deliberately not used.** Bare mode skips skill discovery and
   ignores the sign-in, requiring `ANTHROPIC_API_KEY` instead.
-- **Codex and Qwen Code** need nothing but what the add-on downloads; no Node is installed.
+- **Codex and Qwen Code** need nothing but what the add-on downloads; only DeepSeek has a Node, for
+  itself.
+- **DeepSeek Harness** by itself sends DeepSeek the log of a conversation, with facts about the
+  machine, beside each request. The add-on switches that off. It does not when you run `dsh` in the
+  terminal yourself, and a conversation of the console cannot be continued there.
 - **Claude Code's first settings** are written once, at first start:
   `permissions.defaultMode: auto`, `enableArtifact: false`,
   `workflowSizeGuideline: small` and `autoCompactWindow: 500000`. Later edits are left

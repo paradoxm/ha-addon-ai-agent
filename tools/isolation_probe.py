@@ -224,11 +224,11 @@ check("agents work at the same time", seen, [state["status"] for state in states
 # Said as well as enforced.
 MEMORY = {
     "claude": Path("/etc/claude-code/CLAUDE.md"),
-    "deepseek": Path("/etc/claude-code/CLAUDE.md"),
     "antigravity": Path("/data/home-antigravity/.gemini/GEMINI.md"),
     "codex": Path("/data/home-codex/.codex/AGENTS.md"),
     "qwen": Path("/data/home-qwen/.qwen/QWEN.md"),
     "kimi": Path("/data/home-kimi/.kimi-code/AGENTS.md"),
+    "deepseek": Path("/data/home-deepseek/.dsh/AGENTS.md"),
 }
 for agent, path in MEMORY.items():
     check(f"{agent} is told", "do not read, list, change" in " ".join(path.read_text().split()))

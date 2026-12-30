@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0
+
+- **DeepSeek is run by its maker's own program, DeepSeek Harness**, and no longer by a copy of
+  Claude Code. It needs no AVX, and about 700 MB of disk. Press *Sign in* once more: it takes the
+  same API key. Conversations held with DeepSeek before are not carried over.
+- The permission mode of DeepSeek is a new option, `deepseek_access`: `danger-full-access`, as for
+  Codex, or `read-only`. What `deepseek_permission_mode` said no longer counts.
+- The log of each conversation, which the Harness sends to DeepSeek unless told not to, is not sent.
+
 ## 2.0.4
 
 - Fixed: Codex answered, but could run no command with its newer models: a second program it

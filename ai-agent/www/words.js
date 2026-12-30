@@ -291,8 +291,8 @@ window.agentWords = {
             "Anthropic. Нужна подписка Claude или ключ API.",
         "OpenAI. A ChatGPT plan or an API key.":
             "OpenAI. Нужна подписка ChatGPT или ключ API.",
-        "DeepSeek's models, run by Claude Code. An API key, paid by use.":
-            "Модели DeepSeek, которые запускает Claude Code. Нужен ключ API, оплата по расходу.",
+        "DeepSeek's own Harness. An API key, paid by use.":
+            "Собственная программа DeepSeek, Harness. Нужен ключ API, оплата по расходу.",
         "Moonshot AI. A Kimi account with a plan.":
             "Moonshot AI. Нужен аккаунт Kimi с тарифом.",
         "Alibaba. A Qwen plan, or an API key of any service like OpenAI's.":

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""A stand-in for `codex`, `qwen` and `kimi`, whichever of these names it is copied to.
+"""A stand-in for `codex`, `qwen`, `kimi` and `dsh`, whichever of these names it is copied to.
 
-What each prints and keeps has the shape of codex 0.180, qwen 0.35 and kimi 2.11, taken from real
-runs against a model that was not real. Steered by the environment:
+What each prints and keeps has the shape of codex 0.180, qwen 0.35, kimi 2.11 and dsh 0.4,
+taken from real runs against a model that was not real. Steered by the environment:
 
     STUB_SLEEP        seconds to spend "thinking"
     STUB_CLI_FAIL     end the turn with an error
@@ -223,13 +223,64 @@ def kimi(argv: list) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- #
+# dsh
+# --------------------------------------------------------------------------- #
+
+
+def dsh(argv: list) -> int:
+    rows = json.loads(Path(value_of(argv, "--patch") or "").read_text())
+    root = next(Path(row["config"]["root"]) for row in rows if "root" in row.get("config", {}))
+    resumed = value_of(argv, "--session-id")
+    session = resumed or f"session-{uuid.uuid4()}"
+    folder = root / f"--{os.getcwd().strip('/').replace('/', '-')}--" / session
+    path = folder / "session.v4.jsonl"
+    if resumed and not path.is_file():
+        # It looks in the folder it runs in, and nowhere else.
+        emit({"type": "error", "message": f'session "{resumed}" was recorded elsewhere'})
+        return 1
+    prompt = sys.stdin.read()
+
+    def write(kind: str, **data) -> None:
+        append(path, {"type": kind, "seq": 1, "time": AT_MS, "data": data})
+
+    def said(text: str) -> list:
+        return [{"type": "text", "text": text}]
+
+    if not resumed:
+        append(path, {"type": "session", "version": 4, "id": session, "cwd": os.getcwd()})
+    emit({"type": "session", "sessionId": session, "cwd": os.getcwd()})
+    write("user/message", content=said(prompt), source={"kind": "user"})
+    write("user/message", content=said("<system-reminder>"), source={"kind": "runtime-context"})
+    write("request/context", contextWindow=10000)
+    think()
+    final = {"type": "final", "sessionId": session}
+    if os.environ.get("STUB_CLI_FAIL"):
+        reason = {"kind": "error", "error": {"message": FAILURE, "code": "SERVER"}}
+        write("turn/end", turn=1, reason=reason)
+        emit({**final, "reason": reason, "text": ""})
+        return 1
+    emit({"type": "tool_call", "callId": "1", "tool": "bash", "input": {"command": COMMAND}})
+    denied = {"status": "error", "error": {"code": "SANDBOX_UNAVAILABLE"}}
+    outcome = denied if os.environ.get("STUB_CLI_DENY") else {"status": "completed"}
+    emit({"type": "tool_result", "callId": "1", **outcome})
+    reply = f"deepseek heard: {prompt}"
+    emit({"type": "text", "text": reply})
+    thought = {"type": "thinking", "text": "Hm."}
+    usage = {"inputTokens": 200, "cacheReadTokens": 1000, "outputTokens": 5}
+    write("assistant/message", message={"content": [thought, *said(reply)]}, usage=usage)
+    write("turn/end", turn=1, reason={"kind": "completed"})
+    emit({**final, "reason": {"kind": "completed"}, "text": reply})
+    return 0
+
+
 def main() -> int:
     name = Path(sys.argv[0]).name
     if sys.argv[1:] == ["--version"]:
         version = os.environ.get("STUB_CLI_VERSION", "1.0.0")
         print(f"codex-cli {version}" if name == "codex" else version)
         return 0
-    return {"codex": codex, "qwen": qwen, "kimi": kimi}[name](sys.argv[1:])
+    return {"codex": codex, "qwen": qwen, "kimi": kimi, "dsh": dsh}[name](sys.argv[1:])
 
 
 if __name__ == "__main__":

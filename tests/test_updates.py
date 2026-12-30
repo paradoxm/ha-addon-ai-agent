@@ -79,7 +79,13 @@ def test_a_version_the_binary_cannot_report_is_not_cached_over_a_good_one(addon,
         ("2.1.227", "2.1.228", False),
         (None, "2.1.228", False),
         ("2.1.229", None, False),
+        # A trial is for those who have one, and gives way to the release it was a trial of.
         ("2.1.228-beta", "2.1.227", False),
+        ("0.4.0-rc.10", "0.4.0-rc.2", True),
+        ("0.4.0-rc.2", "0.4.0-rc.2", False),
+        ("0.4.0", "0.4.0-rc.2", True),
+        ("0.4.0-rc.2", "0.4.0", False),
+        ("garbage", "0.4.0", False),
     ],
 )
 def test_only_a_higher_version_counts_as_newer(addon, candidate, current, expected):

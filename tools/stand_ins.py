@@ -30,7 +30,7 @@ AGENTS = {
         {".qwen/settings.json": json.dumps({"security": {"auth": {"selectedType": "openai"}}})},
     ),
     "kimi": ("kimi", "stub-codex-qwen-kimi.py", {".kimi-code/config.toml": KIMI_CONFIG}),
-    "deepseek": ("claude", "stub-claude.py", {".deepseek-key": "sk-stub"}),
+    "deepseek": ("dsh", "stub-codex-qwen-kimi.py", {".dsh/.env": "DEEPSEEK_API_KEY=sk-stub\n"}),
 }
 
 

@@ -1,6 +1,6 @@
 ---
 name: AI Agent
-version: "2.0.4"
+version: "2.1.0"
 slug: ai_agent
 description: >-
   Claude Code, Antigravity, Codex, Qwen Code, Kimi Code and DeepSeek side by side: one
@@ -62,7 +62,7 @@ options:
   deepseek:
     deepseek_model: default
     deepseek_effort: medium
-    deepseek_permission_mode: manual
+    deepseek_access: danger-full-access
   limits:
     session_threshold: 90
     week_threshold: 90
@@ -115,7 +115,9 @@ schema:
   deepseek:
     deepseek_model: list(default|deepseek-flash|deepseek-v4-pro)
     deepseek_effort: list(low|medium|high|xhigh|max)
-    deepseek_permission_mode: list(manual|plan|acceptEdits|dontAsk)
+    # Not called a permission mode like the others: an earlier version kept other words under
+    # that name, and one that is no longer known would keep the add-on from starting.
+    deepseek_access: list(danger-full-access|read-only)?
   limits:
     # How full each window of the plan's allowance may get before work stops. Two figures
     # because they are not the same question: the five-hour window refills while the day goes

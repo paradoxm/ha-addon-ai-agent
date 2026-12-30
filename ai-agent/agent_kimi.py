@@ -37,24 +37,19 @@ from common import (
     NOTICES_KEPT,
     OPTIONS,
     SESSION_ID,
-    SETTINGS_LOCK,
     Account,
     ApiError,
     Chats,
+    McpFile,
     cached_version,
     github_release,
     install_release,
-    mcp_summary,
-    mcp_transport,
-    read_json,
     read_lines,
-    read_object,
     read_toml,
     safe_name,
     share_of_window,
     tool_target,
     with_the_skill_named,
-    write_json,
 )
 
 __all__ = [
@@ -334,29 +329,6 @@ def install(target: str) -> subprocess.CompletedProcess:
 # --------------------------------------------------------------------------- #
 
 
-def list_mcp() -> list:
-    servers = (read_json(MCP_CONFIG_PATH, {}) or {}).get("mcpServers") or {}
-    return [
-        {
-            "name": name,
-            "scope": "user",
-            "transport": mcp_transport(server),
-            "summary": mcp_summary(server),
-            "enabled": server.get("enabled", True),
-        }
-        for name, server in sorted(servers.items())
-    ]
-
-
-def set_mcp_enabled(name: str, enabled: bool) -> dict:
-    safe_name(name)
-    with SETTINGS_LOCK:
-        config = read_object(MCP_CONFIG_PATH)
-        server = (config.get("mcpServers") or {}).get(name)
-        if server is None:
-            raise ApiError(404, f"no such MCP server: {name}")
-        if server.get("enabled", True) is enabled:
-            return {"name": name, "enabled": enabled, "changed": False}
-        server["enabled"] = enabled
-        write_json(MCP_CONFIG_PATH, config)
-    return {"name": name, "enabled": enabled, "changed": True, "scope": "user"}
+MCP = McpFile(MCP_CONFIG_PATH)
+list_mcp = MCP.listed
+set_mcp_enabled = MCP.set_enabled

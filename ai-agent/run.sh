@@ -78,9 +78,9 @@ sed -e "s|__API_TOKEN__|${UI_TOKEN}|" \
 
 # Anthropic documents this: Claude Code's native binary needs AVX, which pre-2013
 # processors lack and which a hypervisor may not pass through to the guest. Without it
-# the binary dies with a bare signal that tells nobody why. DeepSeek is run by the same binary.
+# the binary dies with a bare signal that tells nobody why.
 if [ "$(uname -m)" = "x86_64" ] && ! grep -qw avx /proc/cpuinfo 2>/dev/null; then
-    bashio::log.error "This CPU reports no AVX support, so Claude Code and DeepSeek cannot run here."
+    bashio::log.error "This CPU reports no AVX support, so Claude Code cannot run here."
     bashio::log.error "On a virtual machine, set the guest CPU type to 'host' so AVX is passed through, then reboot it."
 fi
 

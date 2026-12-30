@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Asks for a DeepSeek API key, tries it, and keeps it where only this agent can read it.
-# Claude Code takes it from there; see agent_deepseek.py.
+# DeepSeek Harness takes it from there; see agent_deepseek.py.
 set -euo pipefail
 umask 077
 
@@ -23,7 +23,8 @@ if [ "${code}" = 401 ]; then
     echo "DeepSeek does not know this key. Nothing was changed; run deepseek-login to try again."
     exit 1
 fi
-printf '%s' "${key}" > "${HOME}/.deepseek-key"
+mkdir -p "${HOME}/.dsh"
+printf 'DEEPSEEK_API_KEY=%s\n' "${key}" > "${HOME}/.dsh/.env"
 if [ "${code}" = 200 ]; then
     echo "The key works. You can close this tab."
 else

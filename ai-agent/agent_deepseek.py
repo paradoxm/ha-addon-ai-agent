@@ -1,67 +1,172 @@
-"""DeepSeek: Claude Code talking to DeepSeek's address instead of Anthropic's.
+"""DeepSeek: how `dsh`, DeepSeek Harness, is started, read, signed in, updated and configured.
 
-That is how DeepSeek itself documents it, their own CLI being an early preview. So this is a
-second copy of agent_claude with a user, a home and conversations of its own, and here is only
-what differs. Another service that speaks Anthropic's API would be a copy of this file.
+One of the agent modules, see agents.Agent. Written against dsh 0.4.0-rc.2, a preview that says
+of itself that it will change incompatibly: hence VERSION, and not whatever is the newest.
 """
 
-import importlib.util
+import contextlib
+import json
+import re
+import shutil
+import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import agent_claude
-from agent_defaults import keep_the_sign_in_warm, must_be_signed_in, read_windows
-from common import NO_MODEL, OPTIONS, SETTINGS_LOCK, ApiError, read_object, write_json
+from agent_defaults import (
+    COMMANDS,
+    PERMISSION_ALIASES,
+    SPAWN_LOCK,
+    UPDATE_CHANNEL,
+    UPDATE_TARGET,
+    can_wait,
+    keep_the_sign_in_warm,
+    message_line,
+    message_sign,
+    must_be_signed_in,
+    read_windows,
+    refresh_plugins,
+    takes_messages,
+)
+from common import (
+    ACTIVITY_KEPT,
+    MAX_NOTICE_CHARS,
+    MAX_RESULT_CHARS,
+    NO_MODEL,
+    NOTICES_KEPT,
+    OPTIONS,
+    SESSION_ID,
+    Account,
+    ApiError,
+    Chats,
+    McpFile,
+    cached_version,
+    read_lines,
+    safe_name,
+    share_of_window,
+    tool_target,
+    with_the_skill_named,
+    write_json,
+)
 
+__all__ = [
+    "COMMANDS",
+    "PERMISSION_ALIASES",
+    "SPAWN_LOCK",
+    "UPDATE_CHANNEL",
+    "UPDATE_TARGET",
+    "can_wait",
+    "keep_the_sign_in_warm",
+    "message_line",
+    "message_sign",
+    "read_windows",
+    "refresh_plugins",
+    "takes_messages",
+]
 
-def another_claude(whose: str) -> Any:
-    spec: Any = importlib.util.spec_from_file_location(f"claude_for_{whose}", agent_claude.__file__)
-    module: Any = importlib.util.module_from_spec(spec)
-    module.WHOSE = whose
-    spec.loader.exec_module(module)
-    return module
-
-
-cli = another_claude("deepseek")
-HINTS = {"sign_in": "deepseek-login", "mcp_add": "claude mcp add", "memory": "CLAUDE.md"}
-# Written by deepseek-login, and read by Claude Code itself through `apiKeyHelper`: so the key is
-# on no command line and in no environment, and a new one works from the next request on.
-KEY_PATH: Path = cli.HOME / ".deepseek-key"
-# Claude Code's own names for a small and a large model, which ENVIRONMENT points at these.
-MODELS = {"deepseek-flash": "sonnet", "deepseek-v4-pro": "opus"}
-ENVIRONMENT = {
-    "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
-    # [1m] tells Claude Code how large the window is, and is not sent.
-    "ANTHROPIC_MODEL": "deepseek-flash[1m]",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4-pro[1m]",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-flash[1m]",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-flash",
-    "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-flash",
-    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "786432",
+NAME = "DeepSeek"
+ABOUT = "DeepSeek's own Harness. An API key, paid by use."
+ACCOUNT = Account("deepseek")
+HOME = ACCOUNT.home
+STATE = HOME / ".dsh"
+SKILLS_DIR = STATE / "skills"
+BINARY = "dsh"
+VERSION = "0.4.0-rc.2"
+INSTALLER = "/usr/local/bin/deepseek-install"
+# Written by deepseek-login and read by dsh itself: so the key is on no command line.
+KEY_PATH = STATE / ".env"
+# Not dsh's own folder: it compresses what it keeps there, and takes no mixture.
+SESSIONS = STATE / "ai-agent-sessions"
+MCP_CONFIG_PATH = STATE / "mcp.json"
+HINTS = {"sign_in": "deepseek-login", "mcp_add": "~/.dsh/mcp.json", "memory": "AGENTS.md"}
+# What it can be set to is put together for each turn, see `patch`.
+SETTINGS_PATH = None
+MCP_PATHS = (MCP_CONFIG_PATH,)
+EDITABLE_FILES: dict[str, dict[str, Any]] = {
+    "config": {"path": MCP_CONFIG_PATH, "kind": "json", "busy_conflicts": False},
+    "memory": {"path": STATE / "AGENTS.md", "kind": "markdown", "busy_conflicts": False},
 }
-claude_prepare, claude_turn = cli.prepare, cli.turn
+
+MODELS = ("deepseek-flash", "deepseek-v4-pro")
+# It has three levels; the two between them are taken as the next one up.
+LEVELS = {"low": "low", "medium": "high", "high": "high", "xhigh": "max", "max": "max"}
+EFFORTS = tuple(LEVELS)
+# Its third, writing in one folder only, needs a kernel with Landlock: Home Assistant OS has none.
+PERMISSION_MODES = ("danger-full-access", "read-only")
+DEFAULT_MODEL = str(OPTIONS.get("deepseek_model") or NO_MODEL)
+DEFAULT_EFFORT = str(OPTIONS.get("deepseek_effort") or "")
+DEFAULT_PERMISSION_MODE = str(OPTIONS.get("deepseek_access") or PERMISSION_MODES[0])
+# Claude Code's names for tools, which is what a caller of the API writes, and its own.
+TOOLS = {
+    "Bash": "bash",
+    "Read": "read",
+    "Write": "write",
+    "Edit": "edit",
+    "Glob": "glob",
+    "Grep": "grep",
+    "WebSearch": "web_search",
+    "WebFetch": "web_fetch",
+}
+# Parts of dsh that tell the model of themselves, whether or not it may use them.
+EXTRAS = (
+    "agent-instructions",
+    "skill",
+    "skill-filesystem",
+    "tool-skill",
+    "upstream-skills",
+    "goal",
+    "goal-round-driver",
+    "command-goal",
+    "tool-goal",
+    "tool-todo",
+    "tool-subagent",
+    "tool-subagent-fork",
+    "tool-subagent-control",
+    "agent-team",
+    "tool-agent-team",
+    "mcp-resources",
+    "plan-mode",
+)
+# The same of parts with tools a caller may ask for: gone when none of theirs is.
+TOOL_PARTS = {
+    "tool-bash": {"bash"},
+    "tool-jobs": {"bash"},
+    "tool-fs": {"read", "write", "edit"},
+    "tool-fs-search": {"glob", "grep"},
+    "tool-web": {"web_search", "web_fetch"},
+}
+# Its ids are a UUID with this before it, which the rest of the add-on never sees.
+PREFIX = "session-"
+
+INSTALLED_CACHE: dict[str, Any] = {"version": None, "checked_at": float("-inf")}
+AVAILABLE: dict[str, str | None] = {"version": VERSION}
 
 
-def signed_in(force: bool = False) -> bool:
-    return KEY_PATH.is_file()
+# --------------------------------------------------------------------------- #
+# MCP servers
+# --------------------------------------------------------------------------- #
+
+MCP = McpFile(MCP_CONFIG_PATH)
+list_mcp = MCP.listed
+set_mcp_enabled = MCP.set_enabled
 
 
-def prepare() -> None:
-    """Where the requests go is put back at every start; the rest of the file is the user's."""
-    first = not cli.SETTINGS_PATH.exists()
-    claude_prepare()
-    with SETTINGS_LOCK:
-        try:
-            settings = read_object(cli.SETTINGS_PATH)
-        except ApiError as exc:
-            print(f"[api] DeepSeek's settings left as they are: {exc.message}", flush=True)
-            return
-        if first:
-            settings["permissions"] = {"defaultMode": "acceptEdits"}
-        env = settings.get("env")
-        settings["env"] = {**(env if isinstance(env, dict) else {}), **ENVIRONMENT}
-        settings["apiKeyHelper"] = f"cat {KEY_PATH}"
-        write_json(cli.SETTINGS_PATH, settings)
+def mcp_row(name: str, server: dict) -> dict:
+    config = {key: server[key] for key in ("command", "args", "env", "cwd") if key in server}
+    transport = "stdio"
+    if server.get("url"):
+        config = {"url": server["url"], "headers": server.get("headers") or {}}
+        transport = "streamable-http"
+    return {
+        "id": f"mcp-{name}",
+        "name": "@deepseek-ai/dsh-mcp-client",
+        "config": {"serverName": name, "transport": transport, **config},
+    }
+
+
+# --------------------------------------------------------------------------- #
+# a turn
+# --------------------------------------------------------------------------- #
 
 
 def models() -> list[str]:
@@ -69,24 +174,261 @@ def models() -> list[str]:
 
 
 def check_job(job: dict) -> None:
+    must_be_signed_in(NAME, HINTS, signed_in())
     model = job.get("model") or NO_MODEL
     if model not in models():
-        raise ApiError(400, f"{cli.NAME} has no model {model!r}; it has {', '.join(models())}")
-    must_be_signed_in(cli.NAME, HINTS, signed_in())
+        raise ApiError(400, f"{NAME} has no model {model!r}; it has {', '.join(models())}")
+
+
+def prepare() -> None:
+    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+    memory = EDITABLE_FILES["memory"]["path"]
+    if not memory.exists():
+        memory.write_text(ACCOUNT.note_for_the_agent())
+
+
+def patch_file(job: dict) -> Path:
+    return ACCOUNT.tmp / f"dsh-{safe_name(job['id'])}.json"
+
+
+def patch(job: dict) -> list[dict]:
+    """What this turn changes of dsh, which has few flags: it is put together from rows, and a
+    file may replace the settings of any. The file is YAML, of which JSON is a part."""
+    model = job.get("model") or NO_MODEL
+    route = {
+        "provider": "deepseek-official",
+        "model": MODELS[0] if model == NO_MODEL else model,
+        "reasoningEffort": LEVELS.get(job.get("effort") or DEFAULT_EFFORT, "high"),
+    }
+    # Two braces are a variable of dsh's, and one it does not know ends the turn.
+    system = re.sub(r"\{(?=\{)", "{ ", job.get("system_prompt") or "")
+    storage = {"root": str(SESSIONS), "compression": "none"}
+    rows: list[dict] = [
+        {"id": "session-persistence-jsonl", "config": storage},
+        # By itself it sends DeepSeek the log of the conversation beside each request, with
+        # facts about the machine, and has a model write a title.
+        {"id": "session-log-deepseek", "config": {"enabled": False}},
+        {"id": "session-telemetry-otel", "disabled": True},
+        {"id": "session-title-llm", "disabled": True},
+        {"id": "agent-default-model", "config": route},
+    ]
+    allowed = [TOOLS.get(tool, tool) for tool in job.get("tools") or []]
+    if job.get("lean"):
+        idle = [part for part, tools in TOOL_PARTS.items() if not tools.intersection(allowed)]
+        persona = {"includeHarnessIdentity": False, "personaPrefix": system}
+        rows += [{"id": name, "disabled": True} for name in (*EXTRAS, *idle)]
+    else:
+        persona = {"personaPrefix": "You are a coding agent.", "personaSuffix": system}
+        rows.append({"insert": [mcp_row(name, server) for name, server in MCP.enabled()]})
+    rows.append({"id": "system-prompt", "config": persona})
+    if job.get("lean") or job.get("tools") is not None:
+        rows.append({"id": "tool-registry-native", "config": {"allow": allowed}})
+    return rows
 
 
 def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
-    model = job.get("model") or NO_MODEL
-    return claude_turn({**job, "model": MODELS.get(model, model)}, workdir, resume)
+    """The command line of one turn, and what goes to its stdin."""
+    write_json(patch_file(job), patch(job))
+    mode = job.get("permission_mode") or DEFAULT_PERMISSION_MODE
+    argv = [BINARY, "--profile", "headless", "--patch", str(patch_file(job)), "--json"]
+    argv += ["--permission-mode", mode, "--approval-policy", "never"]
+    if resume:
+        move_session(resume, workdir)
+        argv += ["--session-id", f"{PREFIX}{resume}"]
+    call = 'Run the skill "{name}" ({path}) as it says.'
+    return argv, with_the_skill_named(SKILLS_DIR, job["prompt"], call)
 
 
-cli.NAME = "DeepSeek"
-cli.ABOUT = "DeepSeek's models, run by Claude Code. An API key, paid by use."
-cli.HINTS = HINTS
-# In `auto` a model of Anthropic's judges each step, and there is none here.
-cli.PERMISSION_MODES = tuple(mode for mode in cli.PERMISSION_MODES if mode != "auto")
-cli.DEFAULT_MODEL = str(OPTIONS.get("deepseek_model") or NO_MODEL)
-cli.DEFAULT_EFFORT = str(OPTIONS.get("deepseek_effort") or "")
-cli.DEFAULT_PERMISSION_MODE = str(OPTIONS.get("deepseek_permission_mode") or "manual")
-for own in (signed_in, prepare, models, check_job, turn, read_windows, keep_the_sign_in_warm):
-    setattr(cli, own.__name__, own)
+def move_session(session: str, workdir: Path) -> None:
+    """dsh carries a conversation on only in the folder it began in, and a job has its own."""
+    path = transcript_path(session)
+    if path is None:
+        return
+    first, rest = path.read_text().split("\n", 1)
+    header = json.loads(first)
+    if header["cwd"] == str(workdir):
+        return
+    # Named as dsh does it. No folder of the add-on's needs more of its rules than this.
+    folder = SESSIONS / f"--{str(workdir).strip('/').replace('/', '-')}--" / path.parent.name
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    header["cwd"] = str(workdir)
+    changed = path.with_suffix(".new")
+    changed.write_text(f"{json.dumps(header, separators=(',', ':'))}\n{rest}")
+    changed.replace(path)
+    path.parent.rename(folder)
+    drop_if_empty(path.parent.parent)
+
+
+def drop_if_empty(folder: Path) -> None:
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+
+
+def after_turn(job: dict, workdir: Path) -> None:
+    # It may hold the secrets of MCP servers.
+    patch_file(job).unlink(missing_ok=True)
+    if job.get("chat") and job.get("session_id"):
+        CHATS.note(job["session_id"])
+
+
+def events(bookkeeping: Path, kind: str) -> list[dict]:
+    lines = read_lines(bookkeeping / "stream.jsonl", containing=f'"{kind}"')
+    return [record for record in lines if record.get("type") == kind]
+
+
+def stream_text(bookkeeping: Path) -> str:
+    """A message comes whole, when it is finished, and not as it is written."""
+    said = [str(record.get("text") or "") for record in events(bookkeeping, "text")]
+    return "\n".join(said)[:MAX_RESULT_CHARS]
+
+
+stream_tail = stream_text
+
+
+def stream_activity(bookkeeping: Path) -> list:
+    calls = [
+        {"tool": str(record.get("tool")), "target": tool_target(record.get("input"))}
+        for record in events(bookkeeping, "tool_call")
+    ]
+    return calls[-ACTIVITY_KEPT:]
+
+
+def stream_result(bookkeeping: Path) -> dict | None:
+    """The outcome, in the keys api.py reads."""
+    # `error` is a failure of dsh's own; `final` says how the turn ended, and why.
+    last = [*events(bookkeeping, "error"), *events(bookkeeping, "final")][-1:]
+    if not last:
+        return None
+    reason = last[0].get("reason") or {}
+    failed = reason.get("kind") != "completed"
+    failure = last[0].get("message") or (reason.get("error") or {}).get("message")
+    tools = {each.get("callId"): each.get("tool") for each in events(bookkeeping, "tool_call")}
+    refused = {
+        str(tools.get(each.get("callId")))
+        for each in events(bookkeeping, "tool_result")
+        if "SANDBOX" in str((each.get("error") or {}).get("code"))
+    }
+    return {
+        "result": str(failure or "the turn was cut short") if failed else last[0].get("text", ""),
+        "is_error": failed,
+        "session_id": stream_session(bookkeeping),
+        "refused": sorted(refused),
+    }
+
+
+def stream_session(bookkeeping: Path) -> str | None:
+    for record in events(bookkeeping, "session"):
+        session = str(record.get("sessionId")).removeprefix(PREFIX)
+        if SESSION_ID.fullmatch(session):
+            return session
+    return None
+
+
+def context_of(payload: dict, bookkeeping: Path | None = None) -> dict | None:
+    """The last request's prompt against the window dsh notes for the model."""
+    used = window = 0
+    path = transcript_path(str(payload.get("session_id") or ""))
+    for record in read_lines(path) if path else ():
+        data = record.get("data") or {}
+        if record.get("type") == "request/context":
+            window = int(data.get("contextWindow") or 0)
+        elif record.get("type") == "assistant/message" and data.get("usage"):
+            parts = ("inputTokens", "cacheReadTokens", "cacheWriteTokens")
+            used = sum(int(data["usage"].get(part) or 0) for part in parts)
+    return share_of_window(used, window)
+
+
+# --------------------------------------------------------------------------- #
+# conversations
+# --------------------------------------------------------------------------- #
+
+
+def transcript_path(session: str) -> Path | None:
+    if not SESSION_ID.fullmatch(session):
+        return None
+    return next(SESSIONS.glob(f"*/{PREFIX}{session}/session.v*.jsonl"), None)
+
+
+def session_stamp(session: str) -> int | None:
+    path = transcript_path(session)
+    return path.stat().st_mtime_ns if path else None
+
+
+def has_session(session: str) -> bool:
+    return transcript_path(session) is not None
+
+
+def read_conversation(session: str) -> tuple:
+    turns: list = []
+    notices: list = []
+    path = transcript_path(session)
+    for record in read_lines(path) if path else ():
+        kind, data = record.get("type"), record.get("data") or {}
+        at = datetime.fromtimestamp((record.get("time") or 0) / 1000, UTC).isoformat()
+        if kind == "turn/end" and (data.get("reason") or {}).get("error"):
+            text = str(data["reason"]["error"].get("message"))[:MAX_NOTICE_CHARS]
+            notices.append({"kind": "api_error", "level": "error", "text": text, "at": at})
+            continue
+        # dsh says things of its own as the user too, and marks them as such.
+        if kind == "user/message" and (data.get("source") or {}).get("kind") == "user":
+            role, parts = "user", data.get("content") or []
+        elif kind == "assistant/message":
+            role, parts = "assistant", (data.get("message") or {}).get("content") or []
+        else:
+            continue
+        said = [str(part.get("text") or "") for part in parts if part.get("type") == "text"]
+        text = "\n".join(said).strip()
+        if text:
+            turns.append({"role": role, "text": text[:MAX_RESULT_CHARS], "at": at})
+    return turns, notices[-NOTICES_KEPT:]
+
+
+CHATS = Chats(ACCOUNT, read_conversation, session_stamp)
+session_title = CHATS.title
+set_session_title = CHATS.set_title
+list_sessions = CHATS.listed
+
+
+def delete_session(session: str) -> None:
+    path = transcript_path(safe_name(session))
+    if path:
+        shutil.rmtree(path.parent)
+        drop_if_empty(path.parent.parent)
+        cache = STATE / "storages" / "session_projcache" / "sessions"
+        (cache / f"{PREFIX}{session}.json").unlink(missing_ok=True)
+    CHATS.forget(session)
+
+
+# --------------------------------------------------------------------------- #
+# the account
+# --------------------------------------------------------------------------- #
+
+
+def signed_in(force: bool = False) -> bool:
+    return KEY_PATH.is_file()
+
+
+# --------------------------------------------------------------------------- #
+# installing
+# --------------------------------------------------------------------------- #
+
+
+def installed_version(force: bool = False) -> str | None:
+    return cached_version(ACCOUNT, BINARY, INSTALLED_CACHE, force)
+
+
+def refresh_available() -> str | None:
+    """The one this module was written for: a newer one comes with the add-on."""
+    return VERSION
+
+
+def install(target: str) -> subprocess.CompletedProcess:
+    return subprocess.run(  # noqa: S603 - our own script
+        [INSTALLER, VERSION],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=900,
+        check=False,
+        **ACCOUNT.spawn(),
+    )

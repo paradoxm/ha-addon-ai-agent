@@ -138,7 +138,7 @@ AGENTS = _registered(
     codex=agent_codex,
     qwen=agent_qwen,
     kimi=agent_kimi,
-    deepseek=agent_deepseek.cli,
+    deepseek=agent_deepseek,
 )
 
 if __name__ == "__main__":

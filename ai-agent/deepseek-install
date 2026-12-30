@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Downloads DeepSeek Harness, and the Node.js it runs on, into the home of its agent.
+# Run by agent_deepseek.py with the version to install, as that agent.
+set -euo pipefail
+
+node=v24.24.0
+case "$(uname -m)" in
+    x86_64) arch=x64 sum=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 ;;
+    aarch64) arch=arm64 sum=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8 ;;
+    *) echo "unsupported machine: $(uname -m)" >&2; exit 1 ;;
+esac
+
+root="${HOME}/.local/share/dsh"
+mkdir -p "${root}" "${HOME}/.local/bin"
+fresh="$(mktemp -d "${root}/build-XXXXXX")"
+trap 'rm -rf "${fresh}"' EXIT
+
+curl -fsSL -o "${fresh}/node.tar.gz" \
+    "https://nodejs.org/dist/${node}/node-${node}-linux-${arch}.tar.gz"
+echo "${sum}  ${fresh}/node.tar.gz" | sha256sum --quiet -c -
+tar -xzf "${fresh}/node.tar.gz" --strip-components=1 -C "${fresh}"
+
+# Nothing it needs here comes from the scripts of its packages, so none is run. The cache is
+# kept out of the home, which is backed up.
+export PATH="${fresh}/bin:${PATH}"
+npm install --global --prefix "${fresh}" --cache "${fresh}/cache" --ignore-scripts \
+    --no-fund --no-audit --loglevel=error "@deepseek-ai/dsh@$1"
+# A third of the whole: an office suite that only its own web page uses.
+rm -rf "${fresh}"/{node.tar.gz,cache,include,share} \
+    "${fresh}"/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/libreoffice-kit-linux-*
+# Shows that it starts, and has it write its profile before two turns can do so at once.
+dsh --profile headless --help > /dev/null
+
+# From here on it only changes places.
+kept="$(mktemp -d "${root}/$1-XXXXXX")"
+mv -T "${fresh}" "${kept}"
+ln -sfn "${kept}" "${root}/next"
+mv -T "${root}/next" "${root}/current"
+# shellcheck disable=SC2016 # for the shell that runs it
+printf '%s\n' '#!/bin/sh' 'PATH="$HOME/.local/share/dsh/current/bin:$PATH" exec dsh "$@"' \
+    > "${HOME}/.local/bin/dsh"
+chmod 755 "${HOME}/.local/bin/dsh"
+find "${root}" -mindepth 1 -maxdepth 1 -type d ! -path "${kept}" -exec rm -rf {} +
+# The copy of Claude Code that ran DeepSeek's models before.
+rm -rf "${HOME}/.local/bin/claude" "${HOME}/.local/share/claude"
+echo "installed $1"

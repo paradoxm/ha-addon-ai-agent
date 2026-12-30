@@ -144,13 +144,15 @@ configuration:
       deepseek_effort:
         name: Reasoning effort
         description: >-
-          How hard it thinks before answering. A message or an API request can override it.
-      deepseek_permission_mode:
+          How hard it thinks before answering. DeepSeek has three levels: medium is taken as
+          high, and xhigh as max. A message or an API request can override it.
+      deepseek_access:
         name: Permission mode
         description: >-
-          The same modes as Claude Code's, which runs it: manual refuses what is not allowed
-          in advance, acceptEdits also approves filesystem commands, plan only reads and
-          proposes, dontAsk denies everything else.
+          danger-full-access lets it run commands and change files; it is still shut in, as an
+          unprivileged user of its own that cannot open the other agents' files or the add-on's
+          options. read-only lets it read, answer and search, but run no command and change no
+          file.
   limits:
     name: Allowance of the plan
     description: >-

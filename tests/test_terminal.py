@@ -94,16 +94,23 @@ def deepseek_login(tmp_path):
         if answer:
             server.shutdown()
             server.server_close()
-        return done, tmp_path / ".deepseek-key", asked
+        return done, tmp_path / ".dsh" / ".env", asked
 
     return run
+
+
+def kept_in(file) -> str:
+    """The key, from the one line that DeepSeek Harness looks for."""
+    name, _, key = file.read_text().partition("=")
+    assert name == "DEEPSEEK_API_KEY" and key.endswith("\n")
+    return key.strip()
 
 
 def test_a_key_that_works_is_kept_where_only_the_agent_reads_it(deepseek_login):
     done, file, asked = deepseek_login("  sk-0123456789abcdef ")
 
     assert done.returncode == 0 and "The key works" in done.stdout
-    assert file.read_text() == "sk-0123456789abcdef" and file.stat().st_mode & 0o777 == 0o600
+    assert kept_in(file) == "sk-0123456789abcdef" and file.stat().st_mode & 0o777 == 0o600
     assert asked == ["Bearer sk-0123456789abcdef"]
     assert "sk-0123" not in done.stdout + done.stderr
 
@@ -117,7 +124,8 @@ def test_a_key_that_works_is_kept_where_only_the_agent_reads_it(deepseek_login):
     ],
 )
 def test_a_key_that_is_none_replaces_nothing(deepseek_login, tmp_path, key, answer, said):
-    (tmp_path / ".deepseek-key").write_text("sk-the-old-one")
+    (tmp_path / ".dsh").mkdir()
+    (tmp_path / ".dsh" / ".env").write_text("sk-the-old-one")
 
     done, file, _asked = deepseek_login(key, answer)
 
@@ -129,4 +137,4 @@ def test_without_the_network_the_key_is_kept_and_the_doubt_is_said(deepseek_logi
     done, file, _asked = deepseek_login("sk-0123456789abcdef", answer=0)
 
     assert done.returncode == 0 and "could not be asked" in done.stdout
-    assert file.read_text() == "sk-0123456789abcdef"
+    assert kept_in(file) == "sk-0123456789abcdef"

@@ -28,11 +28,11 @@ No Home Assistant folder is mapped, and no other add-on needs filesystem access.
 You need an account or an API key for each agent you want to use; [DOCS.md](DOCS.md) lists what
 each one takes. And 4 GB+ RAM.
 
-Claude Code and DeepSeek **require the AVX instruction set**; the others do not. Check the machine
+Claude Code **requires the AVX instruction set**; the others do not. Check the machine
 that hosts Home Assistant:
 
 ```bash
-grep -m1 -ow avx /proc/cpuinfo || echo "no AVX: Claude Code and DeepSeek cannot run here"
+grep -m1 -ow avx /proc/cpuinfo || echo "no AVX: Claude Code cannot run here"
 ```
 
 On a virtual machine AVX may only be hidden by a generic guest CPU type, which is

@@ -245,7 +245,7 @@ def refuses_with(addon, monkeypatch, code, headers=None):
 def test_asked_too_often_the_add_on_stops_asking_for_a_while(addon, client, monkeypatch, signed_in):
     """The endpoint says 429 when it has had enough, and asking again immediately is how a
     refusal turns into a ban."""
-    monkeypatch.setitem(addon.USAGE_BACKOFF, "until", 0.0)
+    monkeypatch.setitem(addon.USAGE_BACKOFF, "claude", 0.0)
     addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=None)
     refuses_with(addon, monkeypatch, 429)
 
@@ -259,7 +259,7 @@ def test_asked_too_often_the_add_on_stops_asking_for_a_while(addon, client, monk
 
 def test_pressing_refresh_cannot_shorten_that_wait(addon, client, monkeypatch, signed_in):
     """The button being pressed is exactly how the wall was hit."""
-    monkeypatch.setitem(addon.USAGE_BACKOFF, "until", 0.0)
+    monkeypatch.setitem(addon.USAGE_BACKOFF, "claude", 0.0)
     addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=None)
     refuses_with(addon, monkeypatch, 429)
     client.get("/usage")
@@ -278,7 +278,7 @@ def test_pressing_refresh_cannot_shorten_that_wait(addon, client, monkeypatch, s
 
 
 def test_its_own_retry_after_is_honoured_when_it_is_longer(addon, client, monkeypatch, signed_in):
-    monkeypatch.setitem(addon.USAGE_BACKOFF, "until", 0.0)
+    monkeypatch.setitem(addon.USAGE_BACKOFF, "claude", 0.0)
     addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=None)
     refuses_with(addon, monkeypatch, 429, {"Retry-After": str(2 * 60 * 60)})
 
@@ -288,7 +288,7 @@ def test_its_own_retry_after_is_honoured_when_it_is_longer(addon, client, monkey
 
 
 def test_a_reading_that_works_again_clears_the_wait(addon, client, monkeypatch, signed_in):
-    monkeypatch.setitem(addon.USAGE_BACKOFF, "until", 0.0)
+    monkeypatch.setitem(addon.USAGE_BACKOFF, "claude", 0.0)
     addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=None)
     answers_with(addon, monkeypatch, PAYLOAD)
 
@@ -297,7 +297,7 @@ def test_a_reading_that_works_again_clears_the_wait(addon, client, monkeypatch, 
 
 
 def test_another_refusal_is_reported_as_itself(addon, client, monkeypatch, signed_in):
-    monkeypatch.setitem(addon.USAGE_BACKOFF, "until", 0.0)
+    monkeypatch.setitem(addon.USAGE_BACKOFF, "claude", 0.0)
     addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=None)
     refuses_with(addon, monkeypatch, 503)
 
@@ -310,7 +310,7 @@ def test_another_refusal_is_reported_as_itself(addon, client, monkeypatch, signe
 
 def test_a_retry_after_that_is_not_a_number_is_ignored(addon, client, monkeypatch, signed_in):
     """Some proxies write it as a date, and int() on that is not a reason to fail a read."""
-    monkeypatch.setitem(addon.USAGE_BACKOFF, "until", 0.0)
+    monkeypatch.setitem(addon.USAGE_BACKOFF, "claude", 0.0)
     addon.USAGE_CACHE["claude"].update(checked_at=float("-inf"), value=None)
     refuses_with(addon, monkeypatch, 429, {"Retry-After": "Wed, 13 Aug 2026 21:00:00 GMT"})
 

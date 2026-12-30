@@ -18,7 +18,7 @@ python3 -m mypy ai-agent/api.py ai-agent/make_token.py ai-agent/move_options.py 
 
 step "shellcheck, hadolint"
 docker run --rm -v "${PWD}:/mnt:ro" koalaman/shellcheck:stable \
-    ai-agent/run.sh ai-agent/shell.sh ai-agent/deepseek-login tools/check.sh tools/check-isolation.sh
+    ai-agent/run.sh ai-agent/shell.sh ai-agent/deepseek-login ai-agent/deepseek-install tools/check.sh tools/check-isolation.sh
 docker run --rm -i hadolint/hadolint hadolint --failure-threshold error - < ai-agent/Dockerfile
 
 step "interface"

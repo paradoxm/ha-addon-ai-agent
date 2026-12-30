@@ -155,6 +155,7 @@
     let agentsChosen = true;
     let agentsAsked = false;
     let agentsTimer = null;
+    let agentsLost = false;
     let canCompact = true;
     let sessions = [];
     let runningTurn = null;
@@ -1475,8 +1476,12 @@
         if (els.settings.hidden || $("pane-agents").hidden) return;
         try {
             renderAgentList(await api("agents"));
+            if (agentsLost) setStatus(els.agentsStatus, "");
+            agentsLost = false;
         } catch (error) {
-            setStatus(els.agentsStatus, error.message, "bad");
+            agentsLost = true;
+            setStatus(els.agentsStatus,
+                      tr("Cannot reach the add-on API: {error}", { error: error.message }), "bad");
         }
         agentsTimer = setTimeout(loadAgents, 3000);
     }

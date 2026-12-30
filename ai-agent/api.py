@@ -149,6 +149,8 @@ AGENTS_LOCK = threading.Lock()
 MAX_EDITABLE_BYTES = 2 * 1024 * 1024
 # A built-in tool's name, as `--tools` and `--allowedTools` take it: WebSearch, Read.
 TOOL_NAME = re.compile(r"[A-Za-z_]{1,64}")
+# Colours and the like: what a program writes for a terminal, not for a reader.
+TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def enabled_agents() -> list[str]:
@@ -1901,7 +1903,9 @@ def _run_update(agent: str, target: str, state: dict) -> None:
     cli = AGENTS[agent]
     try:
         completed = cli.install(target)
-        state["output"] = (completed.stdout + completed.stderr).strip()[-MAX_ERROR_CHARS:]
+        # Without the colours an installer meant for a terminal.
+        said = TERMINAL_CODES.sub("", completed.stdout + completed.stderr)
+        state["output"] = said.strip()[-MAX_ERROR_CHARS:]
         if completed.returncode != 0:
             state["status"] = "failed"
             state["error"] = state["output"] or f"the installer exited {completed.returncode}"

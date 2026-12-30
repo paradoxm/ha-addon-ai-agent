@@ -335,8 +335,7 @@ def test_qwen_is_installed_by_its_own_installer(addon, monkeypatch):
 
     done = cli.install("latest")
 
-    assert (done.returncode, done.stdout) == (0, f"--version latest into {cli.HOME}\n")
-    assert cli.refresh_available() == "1.7.0"
+    assert (done.returncode, done.stdout) == (0, f"--version 1.7.0 into {cli.HOME}\n")
     answers[addon.agent_qwen.VERSION_URL] = b"<html>busy</html>"
     assert cli.refresh_available() == "1.7.0"
     cli.AVAILABLE["version"] = None

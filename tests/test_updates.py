@@ -194,6 +194,7 @@ def test_an_install_that_fails_is_reported_with_what_the_cli_said(addon, client,
 
     state = client.get("/update").json
     assert state["status"] == "failed"
+    assert "\x1b" not in state["output"] and "\x1b" not in state["error"]
     assert "install refused by the stub" in state["error"]
     assert not addon.CLI_LOCKS["claude"].locked()
 

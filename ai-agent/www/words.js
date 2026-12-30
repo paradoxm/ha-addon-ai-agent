@@ -291,6 +291,10 @@ window.agentWords = {
             "Войти в {name}",
         "This agent does not say how much of its plan is used, so nothing stops its work.":
             "Этот агент не сообщает, сколько израсходовано, поэтому по лимиту его работа не останавливается.",
+        "Left on the balance: {sum}.": "Остаток на балансе: {sum}.",
+        "Given by the service, besides: {sum}.": "Ещё бонусных: {sum}.",
+        "This agent is paid by use, and nothing here stops its work before the balance runs out.":
+            "Оплата по расходу: дополнение не остановит работу, пока баланс не кончится.",
         // What each agent says of itself.
         "Google. A Google account; the free plan will do.":
             "Google. Нужен аккаунт Google, хватит и бесплатного тарифа.",

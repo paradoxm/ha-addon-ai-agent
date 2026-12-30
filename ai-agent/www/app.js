@@ -1980,7 +1980,18 @@
             const usage = await api(mine(`usage${refresh ? "?refresh" : ""}`));
             const stops = usage.thresholds || {};
             const none = usage.code === "no_allowance";
-            if (none) {
+            if (usage.balance) {
+                const money = (part) => usage.balance
+                    .filter((each) => Number(each[part]) > 0)
+                    .map((each) => Number(each[part]).toLocaleString(CLOCK, { style: "currency", currency: each.currency }))
+                    .join(" + ");
+                const granted = money("granted");
+                els.usageNote.textContent = [
+                    tr("Left on the balance: {sum}.", { sum: money("topped_up") || "0" }),
+                    granted && tr("Given by the service, besides: {sum}.", { sum: granted }),
+                    tr("This agent is paid by use, and nothing here stops its work before the balance runs out."),
+                ].filter(Boolean).join(" ");
+            } else if (none) {
                 els.usageNote.textContent =
                     tr("This agent does not say how much of its plan is used, so nothing stops its work.");
             } else if (!usage.available) {

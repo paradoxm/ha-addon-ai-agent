@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0
+
+- **Settings → Usage** shows what is left on the balance of DeepSeek, topped up and given, and
+  `GET /usage?agent=deepseek` has it as `balance`.
+
 ## 2.2.3
 
 - A job of its own given to Antigravity always works in its own folder: it could be handed a

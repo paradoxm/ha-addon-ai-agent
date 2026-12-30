@@ -794,10 +794,74 @@ def test_deepseek_is_installed_in_the_version_the_add_on_was_tried_with(monkeypa
     assert DEEPSEEK.refresh_available() == DEEPSEEK.VERSION
 
 
+ACCOUNT_RECORDS = """version: 1
+records:
+  deepseek-account-platform/device:
+    kind: grant
+    payload:
+      token: not-this-one
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: {}
+"""
+
+
+@pytest.mark.parametrize(
+    ("record", "url", "secret", "answer"),
+    [
+        (
+            None,
+            "KEY_BALANCE_URL",
+            ("Authorization", "Bearer sk-stub"),
+            {
+                "balance_infos": [
+                    {"currency": "USD", "topped_up_balance": "2.959", "granted_balance": "0E-16"},
+                    {"currency": "CNY", "topped_up_balance": "0", "granted_balance": "1.50"},
+                ]
+            },
+        ),
+        *(
+            (
+                ACCOUNT_RECORDS.format(written),
+                "ACCOUNT_BALANCE_URL",
+                ("x-dsh-auth-token", "grant-1"),
+                {
+                    "data": {
+                        "biz_data": {
+                            "normal_wallets": [{"currency": "USD", "balance": "2.9578932000"}],
+                            "bonus_wallets": [{"currency": "CNY", "balance": "1.5"}],
+                        }
+                    }
+                },
+            )
+            for written in ("grant-1", '"grant-1"')
+        ),
+    ],
+)
+def test_what_is_left_on_the_balance_of_deepseek_is_told(
+    client, file_kept, monkeypatch, record, url, secret, answer
+):
+    file_kept(DEEPSEEK.ACCOUNT_PATH, record)
+    asked = []
+    monkeypatch.setattr(DEEPSEEK, "ask_for_balance", lambda *how: asked.append(how) or answer)
+
+    usage = client.get("/usage?agent=deepseek&refresh").json
+
+    assert usage["balance"] == [
+        {"currency": "USD", "topped_up": "2.95", "granted": "0.00"},
+        {"currency": "CNY", "topped_up": "0.00", "granted": "1.50"},
+    ]
+    assert asked == [(getattr(DEEPSEEK, url), *secret)]
+
+
 def test_an_agent_without_an_allowance_says_so_and_is_not_held_back(client):
+    # Nor when its balance cannot be read.
     usage = client.get("/usage?agent=deepseek&refresh").json
 
     assert (usage["available"], usage["code"]) == (False, "no_allowance")
+    assert "balance" not in usage
     assert ask(client, "deepseek")["status"] == "done"
 
 

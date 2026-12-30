@@ -91,9 +91,9 @@ is left is to follow what it says. The same by hand, in **Terminal**:
 | --- | --- | --- |
 | Claude Code | `claude auth login` | open the link on any machine, paste the code back |
 | Antigravity | `agy login --no-browser` | open the link on any machine, paste the code back |
-| Codex | `codex login --device-auth` | open the link, type in the code it shows |
+| Codex | `codex login --device-auth` | open the link, type in the code it shows. ChatGPT refuses the code until *Settings → Security → device code sign-in* is on |
 | Qwen Code | `qwen -i /auth` | choose a service in its menu, then its key or link |
-| Kimi Code | `kimi login` | open the link and confirm |
+| Kimi Code | `kimi login` | open the link and confirm. The account needs a plan that includes Kimi Code: a free one signs in, and is then refused |
 | DeepSeek | `deepseek-login` | paste an API key from platform.deepseek.com; it is tried at once |
 
 ### Staying signed in

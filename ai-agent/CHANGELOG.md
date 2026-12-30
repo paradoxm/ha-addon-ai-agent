@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+- The lists of agents, models, efforts and modes look like the rest of the console, with each
+  agent's own colour. A browser that cannot do that shows its usual list, as before.
+
 ## 2.0.0
 
 - **Four more agents: Codex, Qwen Code, Kimi Code and DeepSeek.** DeepSeek's models are run by a

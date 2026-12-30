@@ -177,7 +177,7 @@ def first_agents() -> None:
 
 def agent_named(name) -> str:
     """An agent that may be asked for something."""
-    if name not in AGENTS:
+    if not isinstance(name, str) or name not in AGENTS:
         raise ApiError(400, f"agent must be one of {', '.join(AGENTS)}")
     if name not in enabled_agents():
         raise ApiError(
@@ -185,7 +185,7 @@ def agent_named(name) -> str:
             f"{AGENTS[name].NAME} is switched off; switch it on in the console, under Settings",
             code="agent_off",
         )
-    return str(name)
+    return name
 
 
 def chat_state() -> dict:
@@ -458,6 +458,7 @@ def forget_session(session: str) -> dict:
     if agent is None:
         raise ApiError(404, f"no such conversation: {session}")
     AGENTS[agent].delete_session(session)
+    ready.forget(session)
     # The console was looking at it; leave it looking at a new conversation rather than at
     # a conversation that is not there.
     if current_session(agent) == session:
@@ -1260,7 +1261,8 @@ def run_job(job_id: str) -> None:
         if not (agent.installed_version() or agent.installed_version(force=True)):
             raise ApiError(503, NOT_INSTALLED.format(agent.NAME), code="not_installed")
         argv, stdin = agent.turn(job, workdir, resume)
-        waiting = ready.take(name, argv, resume)
+        # One that waits is in the chat's folder, and any other turn has its own.
+        waiting = ready.take(name, argv, resume) if agent.can_wait(job) else None
         job["started_ahead"] = waiting is not None
         returncode = run_turn(
             workdir,
@@ -1321,24 +1323,6 @@ def run_job(job_id: str) -> None:
                 # finish inside the first second is written down here instead, and so is
                 # one whose transcript did not exist yet when it was first tried.
                 publish(session)
-                # A chat turn defines which conversation the next one continues,
-                # including the first turn, which had nothing to resume.
-                #
-                # Unless the conversation was left while the turn was in flight:
-                # pressing New chat, or opening another conversation, used to be
-                # undone the moment the running turn finished and pointed the chat
-                # back at itself. Comparing against what this turn was continuing
-                # is what tells the two apart.
-                # And only the console's own turns move the console on: a bot
-                # holding its own conversation through the API does not decide what
-                # this window is looking at.
-                if (
-                    is_consoles(job)
-                    and not failed
-                    and not turn.left
-                    and current_session(name) == job.get("resumed_from")
-                ):
-                    set_current_session(session, name)
             job["context"] = agent.context_of(payload, bookkeeping)
     except subprocess.TimeoutExpired:
         job["status"] = "failed"
@@ -1352,6 +1336,23 @@ def run_job(job_id: str) -> None:
     turn.hang_up(whatever=True)
     with contextlib.suppress(OSError):
         agent.after_turn(job, workdir)
+    # A chat turn defines which conversation the next one continues, including the first turn,
+    # which had nothing to resume, and one that was stopped or ran out of time.
+    #
+    # Unless the conversation was left while the turn was in flight: pressing New chat, or
+    # opening another conversation, used to be undone the moment the running turn finished and
+    # pointed the chat back at itself. Comparing against what this turn was continuing is what
+    # tells the two apart. And only the console's own turns move the console on: a bot holding
+    # its own conversation through the API does not decide what this window is looking at.
+    session = job.get("session_id")
+    if (
+        session
+        and is_consoles(job)
+        and agent.has_session(session)
+        and not turn.left
+        and current_session(name) == job.get("resumed_from")
+    ):
+        set_current_session(session, name)
     CANCELLED.discard(job_id)
     job["finished_at"] = now()
     # Whatever the guard wrote while this ran belonged to a turn that is now over.
@@ -2064,7 +2065,8 @@ def list_agents() -> dict:
 
 def choose_agents(wanted) -> dict:
     """Switch agents on and off. One that goes off keeps its files, sign-in and conversations."""
-    if not isinstance(wanted, list) or not wanted or any(name not in AGENTS for name in wanted):
+    known = isinstance(wanted, list) and all(name in list(AGENTS) for name in wanted)
+    if not wanted or not known:
         raise ApiError(400, f"'enabled' must name at least one of {', '.join(AGENTS)}")
     with AGENTS_LOCK:
         before = enabled_agents()
@@ -2411,6 +2413,17 @@ class Handler(BaseHTTPRequestHandler):
         return self._route(method, parts, query)
 
     def _route(self, method: str, parts: list, query: dict):
+        # Before the agent is looked at: one that is off still has the jobs it did.
+        if parts == ["jobs"] and method == "GET":
+            limit = number_in(query, "limit", 1, 1000)
+            wanted = {key: query[key] for key in ("status", "source", "agent") if key in query}
+            jobs = [
+                job
+                for job in list_jobs()
+                if all(job.get(key) in values for key, values in wanted.items())
+            ]
+            return self._send(200, {"jobs": jobs[:limit]})
+
         # Which agent a question about settings, limits, updates and the like is about.
         asked = (query.get("agent") or [None])[0]
         name = agent_named(asked or default_agent())
@@ -2462,7 +2475,8 @@ class Handler(BaseHTTPRequestHandler):
                     if j.get("chat")
                     and agent_of(j) == name
                     and (
-                        j.get("source", "console") == "console" or j.get("resumed_from") == session
+                        j.get("source", "console") == "console"
+                        or (session and j.get("resumed_from") == session)
                     )
                 ]
                 latest = next((j for j in jobs if j.get("context")), None)
@@ -2687,18 +2701,8 @@ class Handler(BaseHTTPRequestHandler):
                 filename=f"{safe_name(parts[1])}.tar.gz",
             )
 
-        if parts == ["jobs"]:
-            if method == "GET":
-                limit = number_in(query, "limit", 1, 1000)
-                wanted = {key: query[key] for key in ("status", "source", "agent") if key in query}
-                jobs = [
-                    job
-                    for job in list_jobs()
-                    if all(job.get(key) in values for key, values in wanted.items())
-                ]
-                return self._send(200, {"jobs": jobs[:limit]})
-            if method == "POST":
-                return self._send(201, create_job(self._json_body()))
+        if parts == ["jobs"] and method == "POST":
+            return self._send(201, create_job(self._json_body()))
 
         if len(parts) == 2 and parts[0] == "jobs":
             if method == "GET":

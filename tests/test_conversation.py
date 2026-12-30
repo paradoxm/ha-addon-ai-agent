@@ -112,6 +112,35 @@ def test_cancelling_a_running_turn_settles_it_as_stopped_and_keeps_what_was_said
     assert "stub reply to: a slow one".startswith(answer.json["result"].splitlines()[-1])
 
 
+def test_a_first_reply_that_was_stopped_is_carried_on_by_the_next_message(
+    fresh_conversation, stub_behaviour
+):
+    client = fresh_conversation
+    stub_behaviour("STUB_SLEEP", "12")
+    turn = send_message(client, "a slow one")
+    wait_until(
+        lambda: client.get(f"/jobs/{turn['id']}").json.get("session_id"),
+        description="the conversation to have a name",
+    )
+    stopped = client.send_json("POST", f"/jobs/{turn['id']}/cancel").json
+
+    assert client.get("/chat").json["session"] == stopped["session_id"]
+
+
+def test_the_first_message_of_another_program_is_not_shown_in_an_empty_console(
+    fresh_conversation, stub_behaviour
+):
+    client = fresh_conversation
+    stub_behaviour("STUB_SLEEP", "12")
+    asked = {"prompt": "from the kitchen", "chat": True, "source": "voice", "start": True}
+    job = client.send_json("POST", "/jobs", asked).json
+    wait_until(lambda: client.get(f"/jobs/{job['id']}").json["status"] == "running")
+
+    assert client.get("/chat").json["pending"] == []
+    client.send_json("POST", f"/jobs/{job['id']}/cancel")
+    assert (client.get("/chat").json["failed"] or {}).get("id") != job["id"]
+
+
 def test_cancelling_a_turn_that_has_already_finished_is_refused(fresh_conversation):
     client = fresh_conversation
     turn = send_message(client, "quick one")
@@ -622,7 +651,7 @@ def test_the_conversation_list_leaves_out_transcripts_with_nothing_in_them(
 
 
 def test_a_conversation_can_be_deleted(addon, client, transcripts_dir):
-    """Its transcript is the only place it lives, so that is what goes."""
+    """The folder beside the transcript, with what subagents said, goes with it."""
     session = "abcdef12-0000-4000-8000-00000000dead"
     transcript = transcripts_dir / f"{session}.jsonl"
     transcript.write_text(
@@ -636,12 +665,15 @@ def test_a_conversation_can_be_deleted(addon, client, transcripts_dir):
         )
         + "\n"
     )
+    beside = transcripts_dir / session / "subagents"
+    beside.mkdir(parents=True)
+    (beside / "agent-1.jsonl").write_text("{}")
     assert any(s["id"] == session for s in client.get("/chat/sessions").json["sessions"])
 
     gone = client.send_json("DELETE", f"/chat/sessions/{session}")
 
     assert gone.json == {"deleted": session}
-    assert not transcript.exists()
+    assert not transcript.exists() and not beside.parent.exists()
     assert not any(s["id"] == session for s in client.get("/chat/sessions").json["sessions"])
 
 

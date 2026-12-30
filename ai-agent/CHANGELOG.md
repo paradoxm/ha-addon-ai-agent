@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.3
+
+- A job of its own given to Antigravity always works in its own folder: it could be handed a
+  process that was waiting in the chat's, and then neither found its files nor returned any.
+- The first message of another program, a voice assistant's say, no longer appears in an empty
+  console, where Esc would have stopped it.
+- A program started ahead that ends at once is no longer started again without a pause.
+- Stopping the first reply of a new chat keeps the conversation: the next message carries it on.
+- Deleting a conversation of Claude Code also deletes what its subagents said.
+- The jobs of an agent that is switched off can be listed by its name.
+
 ## 2.2.2
 
 - The allowance of Codex on a free plan is for 30 days, and is called so, not *This week*.

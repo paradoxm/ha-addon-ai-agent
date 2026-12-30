@@ -166,7 +166,8 @@ MAX_NOTICE_CHARS = 2000
 
 def write_text_atomic(path: Path, text: str) -> None:
     """Same care as write_json, for a file whose formatting is the author's own."""
-    tmp = path.with_name(path.name + ".tmp")
+    # Of its own for each writer: two turns may be saving the same file.
+    tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     tmp.write_text(text)
     os.replace(tmp, path)
 
@@ -364,7 +365,7 @@ def tool_target(arguments) -> str:
         if isinstance(value, str) and value:
             return value.rsplit("/", 1)[-1][:80]
     command = arguments.get("command") or arguments.get("CommandLine")
-    if isinstance(command, str) and command:
+    if isinstance(command, str) and command.strip():
         return command.strip().splitlines()[0][:80]
     prompt = arguments.get("prompt") or arguments.get("description")
     return str(prompt)[:80] if prompt else ""

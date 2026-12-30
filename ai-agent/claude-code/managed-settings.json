@@ -10,6 +10,8 @@
       "Edit(//data/home-qwen/**)",
       "Read(//data/home-kimi/**)",
       "Edit(//data/home-kimi/**)",
+      "Read(//data/home-deepseek/**)",
+      "Edit(//data/home-deepseek/**)",
       "Read(//data/options.json)",
       "Edit(//data/options.json)"
     ]

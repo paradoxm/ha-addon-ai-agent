@@ -36,6 +36,7 @@ from common import (
     ACTIVITY_KEPT,
     MAX_RESULT_CHARS,
     NO_MODEL,
+    NOT_SIGNED_IN,
     NOTICES_KEPT,
     OPTIONS,
     SESSION_ID,
@@ -472,6 +473,8 @@ def read_balance() -> list[dict]:
 
 def read_windows() -> dict:
     """There are none: it is paid by use, and what there is to know is what is left."""
+    if not signed_in():
+        return {"reason": NOT_SIGNED_IN}
     try:
         return {**NO_ALLOWANCE, "balance": read_balance()}
     except (OSError, ArithmeticError, LookupError, TypeError, ValueError) as exc:

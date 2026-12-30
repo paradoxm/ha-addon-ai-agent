@@ -250,6 +250,19 @@
         return `${path}${path.includes("?") ? "&" : "?"}agent=${encodeURIComponent(agent)}`;
     }
 
+    // Asks about the agent on show. Nothing comes back when another one has taken its place
+    // meanwhile: that answer, or that failure, is not about what is on the page now.
+    async function ask(path) {
+        const asked = agent;
+        try {
+            const answer = await api(mine(path));
+            return asked === agent ? answer : null;
+        } catch (error) {
+            if (asked === agent) throw error;
+            return null;
+        }
+    }
+
     function formatBytes(bytes) {
         if (bytes < 1024) return `${bytes} ${tr("b")}`;
         if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} ${tr("kb")}`;
@@ -290,6 +303,9 @@
         controlsBuilt = false;
         updateRequested = false;
         for (const editor of Object.values(EDITORS)) editor.forget();
+        const tab = [...TABS].find((each) => each.classList.contains("is-active")).id.slice("tab-".length);
+        // Which agents there are is the same for all of them.
+        if (!els.settings.hidden && tab !== "agents") showTab(tab);
         loadSkills();
         els.limitsBanner.hidden = true;
         loadHealth();
@@ -561,7 +577,8 @@
         if (!force && (unwatched || Date.now() - limitsAskedAt < limitsEveryMs)) return;
         limitsAskedAt = Date.now();
         try {
-            const usage = await api(mine("usage"));
+            const usage = await ask("usage");
+            if (!usage) return;
             // How often the add-on is willing to be asked; it is a setting there, not here.
             if (usage.check_every > 0) limitsEveryMs = usage.check_every * 1000;
             const worst = usage.available ? usage.worst : null;
@@ -595,9 +612,8 @@
     async function loadHealth() {
         if (!agent) return;
         try {
-            const health = await api(mine("health"));
-            // Answered for the agent that was on show before the switch.
-            if (health.agent !== agent) return;
+            const health = await ask("health");
+            if (!health) return;
             renderAgents(health);
             refreshLimits();
             buildControls(health);
@@ -1624,7 +1640,9 @@
 
     async function loadSkills() {
         try {
-            const { skills } = await api(mine("skills"));
+            const answer = await ask("skills");
+            if (!answer) return;
+            const { skills } = answer;
             els.list.replaceChildren(...skills.map(skillRow));
             els.listEmpty.hidden = skills.length > 0;
         } catch (error) {
@@ -1728,11 +1746,14 @@
 
             forget: () => {
                 known = text.value = "";
+                // Nothing to save before the other agent's own file is here.
+                saveButton.disabled = true;
             },
 
             load: async () => {
                 try {
-                    const file = await api(mine(address));
+                    const file = await ask(address);
+                    if (!file) return;
                     text.value = file.text ?? JSON.stringify(file.settings, null, 2);
                     known = text.value;
                     if (format) {
@@ -1776,14 +1797,21 @@
                 saveButton.disabled = true;
                 saveButton.textContent = tr("Saving…");
                 const sent = text.value;
+                const asked = agent;
+                let failure = null;
                 try {
                     await api(mine(address), { method: "PUT", body: sent });
-                    known = sent;
-                    setStatus(status, tr("Saved."), "ok");
                 } catch (error) {
-                    setStatus(status, error.message, "bad");
+                    failure = error.message;
                 }
                 saveButton.textContent = label;
+                // The editor holds the file of another agent by now.
+                if (asked !== agent) {
+                    if (failure) showError(failure);
+                    return;
+                }
+                if (failure === null) known = sent;
+                setStatus(status, failure ?? tr("Saved."), failure === null ? "ok" : "bad");
                 saveButton.disabled = false;
             },
         };
@@ -1863,7 +1891,8 @@
 
     async function loadMcp() {
         try {
-            renderMcp((await api(mine("mcp"))).servers || []);
+            const answer = await ask("mcp");
+            if (answer) renderMcp(answer.servers || []);
         } catch (error) {
             showError(tr("Could not read the MCP servers: {error}", { error: error.message }));
         }
@@ -2025,7 +2054,8 @@
     async function loadUsage({ refresh = false } = {}) {
         els.usageRefresh.disabled = true;
         try {
-            const usage = await api(mine(`usage${refresh ? "?refresh" : ""}`));
+            const usage = await ask(`usage${refresh ? "?refresh" : ""}`);
+            if (!usage) return;
             const { session, week } = usage.thresholds || {};
             const stops = { session: Number(session) || 100, week: Number(week) || 100 };
             const none = usage.code === "no_allowance";
@@ -2062,7 +2092,8 @@
     });
 
     async function loadVersionDetail({ refresh = false } = {}) {
-        const version = await api(mine(`version${refresh ? "?refresh" : ""}`));
+        const version = await ask(`version${refresh ? "?refresh" : ""}`);
+        if (!version) return;
         els.uBinary.textContent = version.binary
             ? tr("Running {binary}", version)
             : tr("Not installed yet.");

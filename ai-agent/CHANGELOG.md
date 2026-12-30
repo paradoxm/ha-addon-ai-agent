@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.2
+
+- Changing the agent while its file, limits, skills or MCP servers were still on their way could
+  show them for the other agent, and **Save** then wrote one agent's file over the other's.
+- An open tab of the settings follows the change of agent.
+- The balance of DeepSeek is there as soon as you sign in, and not minutes later.
+- Antigravity, switched on but not signed in, is no longer asked about it twice a minute.
+
 ## 2.3.1
 
 - Nothing new to see: the same add-on in less code.

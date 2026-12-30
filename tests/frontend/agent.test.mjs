@@ -143,3 +143,95 @@ test("a long conversation can be compacted even where nothing says how full it i
     assert.equal(page.id("compact").hidden, false);
     page.close();
 });
+
+/** Answers to `path` about Claude Code wait until `arrive` is called; the rest come at once. */
+function holdBack(page, path) {
+    const answer = page.window.fetch;
+    const waiting = [];
+    page.window.fetch = async (address, options) => {
+        const asked = String(address);
+        const reply = await answer(address, options);
+        if (asked.startsWith(`api/${path}`) && asked.includes("agent=claude")) {
+            await new Promise((resolve) => waiting.push(resolve));
+        }
+        return reply;
+    };
+    return async () => {
+        waiting.splice(0).forEach((resolve) => resolve());
+        await page.settle(12);
+    };
+}
+
+const MEMORY = (_, key) => {
+    const text = key.includes("agent=antigravity") ? "for Antigravity" : "for Claude";
+    return { text, path: "memory.md", exists: true, kind: "markdown" };
+};
+
+test("a file that arrives after the switch is not put before the other agent", async () => {
+    const page = await bootBoth({ "files/memory": MEMORY });
+    const arrive = holdBack(page, "files/memory");
+    await page.click(page.id("settings-open"));
+    await page.click(page.id("tab-memory"));
+
+    await page.pickAgent("antigravity");
+    assert.equal(page.id("memory-text").value, "for Antigravity", "the open tab follows the switch");
+    await arrive();
+    await page.click(page.id("memory-save"));
+
+    const saved = page.requests.filter(({ method }) => method === "PUT");
+    assert.deepEqual(saved.map(({ full, body }) => [full, body]),
+                     [["files/memory?agent=antigravity", "for Antigravity"]]);
+    page.close();
+});
+
+test("a save that ends after the switch leaves the other agent's file as it is", async () => {
+    let refuse = false;
+    const page = await bootBoth({
+        "files/memory": (requests, key) => (
+            refuse && requests.at(-1).method === "PUT" ? new Error("the disk is full") : MEMORY(requests, key)
+        ),
+    });
+    await page.click(page.id("settings-open"));
+    await page.click(page.id("tab-memory"));
+    page.id("memory-text").value = "a rule of mine";
+    const arrive = holdBack(page, "files/memory");
+    refuse = true;
+    await page.click(page.id("memory-save"));
+
+    await page.pickAgent("antigravity");
+    await arrive();
+
+    assert.equal(page.id("memory-text").value, "for Antigravity");
+    assert.equal(page.id("memory-save").disabled, false);
+    assert.doesNotMatch(page.text("#memory-status"), /Saved|disk/);
+    assert.match(page.text("#error-banner"), /the disk is full/, "and what was lost is still said");
+    page.close();
+});
+
+for (const [path, tab, look] of [
+    ["usage", "usage", (page) => page.id("usage-session").hidden],
+    ["mcp", "mcp", (page) => page.text("#pane-mcp")],
+    ["skills", "skills", (page) => page.text("#pane-skills")],
+    ["version", "updates", (page) => page.text("#u-available")],
+]) {
+    test(`a late answer about ${path} is not shown for the other agent`, async () => {
+        const about = (claude, agy) => (_, key) => (key.includes("agent=antigravity") ? agy : claude);
+        const server = (name) => ({ name, scope: "user", transport: "stdio", summary: "x", enabled: true });
+        const skill = (name) => ({ name, description: "x", files: 1, size: 1 });
+        const page = await bootBoth({
+            "mcp": about({ servers: [server("claudes")] }, { servers: [server("agys")] }),
+            "skills": about({ skills: [skill("claudes")] }, { skills: [skill("agys")] }),
+            "version": about({ available: "1.1.1", binary: "/c" }, { available: "2.2.2", binary: "/a" }),
+        });
+        const arrive = holdBack(page, path);
+        await page.click(page.id("settings-open"));
+        await page.click(page.id(`tab-${tab}`));
+
+        await page.pickAgent("antigravity");
+        const before = look(page);
+        await arrive();
+
+        assert.equal(look(page), before);
+        page.close();
+    });
+}

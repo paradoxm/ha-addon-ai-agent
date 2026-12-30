@@ -1,7 +1,7 @@
 // The console in the language of the house: every phrase has its translation, and it is shown.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { JSDOM } from "jsdom";
@@ -31,12 +31,21 @@ function phrasesOfPage() {
 const phrasesOfScript = () =>
     [...read("app.js").matchAll(/\btr\(\s*("(?:[^"\\]|\\.)*")/g)].map((match) => JSON.parse(match[1]));
 
+// What an agent says of itself comes from the server too, but it is ours to translate.
+const phrasesOfAgents = () => {
+    const folder = new URL("../../ai-agent/", import.meta.url);
+    return readdirSync(folder)
+        .filter((name) => /^agent_\w+\.py$/.test(name))
+        .flatMap((name) => [...readFileSync(new URL(name, folder), "utf8").matchAll(/^(?:cli\.)?ABOUT = "(.*)"$/gm)])
+        .map((match) => match[1]);
+};
+
 const placeholders = (phrase) => (phrase.match(/\{\w+\}/g) || []).sort().join();
 
 test("every phrase has a translation, and it keeps the figures the phrase has", () => {
     const window = {};
     new Function("window", read("words.js"))(window);
-    const phrases = new Set([...phrasesOfPage(), ...phrasesOfScript()]);
+    const phrases = new Set([...phrasesOfPage(), ...phrasesOfScript(), ...phrasesOfAgents()]);
     assert.ok(phrases.size > 200, `only ${phrases.size} phrases were found`);
     // What the CLI calls its notices comes from the server, so no phrase in the script names it.
     const fromServer = ["tool error", "api error", "notice"];
@@ -60,7 +69,7 @@ test("a Russian browser gets the page and what the script says in Russian", asyn
     assert.equal(page.text("#r-login"), "вход выполнен");
     assert.match(page.id("prompt").placeholder, /Сообщение агенту/);
     // What is typed around a link keeps its place, and the link its address.
-    assert.match(page.text("#login-banner").replace(/\s+/g, " "), /Откройте терминал и выполните/);
+    assert.match(page.text("#login-banner").replace(/\s+/g, " "), /Вход ещё не выполнен\. Войти Откроется терминал/);
     page.close();
 });
 

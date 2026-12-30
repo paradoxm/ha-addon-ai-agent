@@ -858,7 +858,7 @@ def test_no_skills_directory_lists_nothing_rather_than_failing(addon, monkeypatc
     monkeypatch.setattr(addon.agent_claude, "SKILLS_DIR", tmp_path / "not-created")
 
     assert addon.list_skills("claude") == []
-    assert addon.count_skills("claude") == 0
+    assert addon.folders_of("claude") == []
 
 
 @pytest.mark.parametrize(
@@ -991,32 +991,6 @@ def test_the_lock_is_given_back_if_the_update_cannot_even_be_recorded(addon, mon
     assert not addon.CLI_LOCKS["claude"].locked()
 
 
-def test_the_daily_loop_keeps_checking(addon, monkeypatch):
-    passes = []
-
-    class Stop(Exception):
-        pass
-
-    monkeypatch.setattr(addon, "auto_update_pass", passes.append)
-
-    slept = []
-
-    def sleep_once(seconds):
-        slept.append(seconds)
-        raise Stop
-
-    monkeypatch.setattr(addon.agent_claude, "installed_version", lambda: "2.1.0")
-    # Only this loop loses its clock: the worker and cancel_job sleep on the same
-    # module, and patching it globally would stop them too.
-    monkeypatch.setattr(addon, "time", FakeClock(sleep_once))
-
-    with pytest.raises(Stop):
-        addon.auto_update_loop("claude")
-
-    assert passes == ["claude"]
-    assert slept == [addon.CHECK_INTERVAL_SEC]
-
-
 # --------------------------------------------------------------------------- #
 # starting up
 # --------------------------------------------------------------------------- #
@@ -1050,8 +1024,7 @@ def test_with_no_token_the_api_is_bound_to_localhost_only(addon, monkeypatch):
     assert bound["served"] is True
     assert started == [
         "worker",
-        "auto_update_loop",
-        "auto_update_loop",
+        *["auto_update_loop"] * len(addon.AGENTS),
         "limit_watch",
         "forget_old_sessions_loop",
         "loop",

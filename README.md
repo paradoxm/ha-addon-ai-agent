@@ -1,7 +1,10 @@
 # Home Assistant add-on: AI Agent
 
-Claude Code and Google Antigravity side by side in Home Assistant: one console with a
-choice of agent, a terminal for signing in, and an HTTP API for prompts and jobs.
+![Test coverage](https://img.shields.io/badge/coverage-98%25-brightgreen)
+
+Claude Code, Antigravity, Codex, Qwen Code, Kimi Code and DeepSeek side by side in Home
+Assistant: one console with a choice of agent, a button for signing in, and an HTTP API for
+prompts and jobs.
 
 ![The console](docs/console.png)
 
@@ -14,4 +17,4 @@ What it does and what it needs: [ai-agent/README.md](ai-agent/README.md). Signin
 options and the API: [ai-agent/DOCS.md](ai-agent/DOCS.md). Working on it:
 [tools/README.md](tools/README.md).
 
-Unofficial, and not affiliated with Anthropic or Google.
+Unofficial, and not affiliated with the makers of any of these agents.

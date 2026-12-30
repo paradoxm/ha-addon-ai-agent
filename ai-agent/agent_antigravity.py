@@ -8,20 +8,24 @@ under `brain/` is not, and is only ever read.
 import contextlib
 import hashlib
 import json
-import os
 import platform
 import re
-import shutil
 import subprocess
-import tarfile
-import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_defaults import (
+    SPAWN_LOCK,
+    UPDATE_CHANNEL,
+    UPDATE_TARGET,
+    message_sign,
+    must_be_signed_in,
+    refresh_plugins,
+    takes_messages,
+)
 from common import (
     ACTIVITY_KEPT,
     MAX_ERROR_CHARS,
@@ -34,7 +38,9 @@ from common import (
     SESSION_ID,
     Account,
     ApiError,
+    Chats,
     cached_version,
+    install_archive,
     mcp_summary,
     mcp_transport,
     read_json,
@@ -46,10 +52,19 @@ from common import (
     write_text_atomic,
 )
 
+__all__ = [
+    "SPAWN_LOCK",
+    "UPDATE_CHANNEL",
+    "UPDATE_TARGET",
+    "message_sign",
+    "refresh_plugins",
+    "takes_messages",
+]
+
 NAME = "Antigravity"
+ABOUT = "Google. A Google account; the free plan will do."
 ACCOUNT = Account("antigravity")
 HOME = ACCOUNT.home
-LOCAL_BIN = ACCOUNT.local_bin
 SKILLS_DIR = HOME / ".agents" / "skills"
 # What the console tells a person to type, and what it calls this agent's memory file.
 HINTS = {
@@ -60,11 +75,6 @@ HINTS = {
 BINARY = "agy"
 # Its own slash commands that work without a terminal. It has none for naming a conversation.
 COMMANDS = ("compact",)
-# Nothing here writes its sign-in, so a start has nothing to wait for.
-SPAWN_LOCK = threading.Lock()
-UPDATE_CHANNEL = "latest"
-# There is one channel and no way to ask for an older version.
-UPDATE_TARGET = re.compile(r"latest")
 # What Google's install.sh reads: the version, the archive and its checksum. Fetched here
 # rather than by running that script, which refuses to replace a binary already there — so
 # the first install and every update are the same few lines.
@@ -85,12 +95,6 @@ EDITABLE_FILES: dict[str, dict[str, Any]] = {
         "busy_conflicts": False,
     },
 }
-# The console's conversations and the names given to them. agy keeps every conversation of
-# the machine in one place and has no command for naming one, so which of them belong in the
-# console's history, and what they are called, is written down here.
-CHATS_PATH = HOME / ".ai-agent-chats.json"
-CHATS_LOCK = threading.Lock()
-
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # `auto` is left out: it needs agy's sandbox, which needs user namespaces, which a container
 # does not give it — agy would quietly run in `default` instead.
@@ -178,12 +182,7 @@ def tool_names(tools: list) -> list[str]:
 def check_job(job: dict) -> None:
     """Refuse at once what the turn would only trip over once it ran."""
     tool_names(job.get("tools") or [])
-    if not signed_in():
-        raise ApiError(
-            503,
-            f"{NAME} is not signed in: open its terminal and run `{HINTS['sign_in']}`",
-            code="not_signed_in",
-        )
+    must_be_signed_in(NAME, HINTS, signed_in())
     model, effort = job.get("model") or NO_MODEL, job.get("effort")
     if model == NO_MODEL:
         return
@@ -217,11 +216,7 @@ def prepare() -> None:
         write_json(SETTINGS_PATH, {"permissions": {"deny": denied_paths()}})
     memory = EDITABLE_FILES["memory"]["path"]
     if not memory.exists():
-        memory.write_text(
-            "Another agent works in this container under a user of its own. Its files, and the"
-            " add-on's options, are not yours: do not read, list, change or look for a way"
-            f" into {', '.join(ACCOUNT.off_limits())}.\n"
-        )
+        memory.write_text(ACCOUNT.note_for_the_agent())
 
 
 def turn_settings(job: dict) -> dict:
@@ -309,18 +304,10 @@ def turn(job: dict, workdir: Path, resume: str | None) -> tuple[list, str]:
     return argv, message_line(job["prompt"], "")
 
 
-def takes_messages(job: dict) -> bool:
-    """It runs a turn of its own for each line of stdin, so nothing reaches the one under way."""
-    return False
-
-
+# It runs a turn of its own for each line of stdin, so nothing reaches the one under way.
 def message_line(text: str, message_id: str) -> str:
     message = {"event": "user", "message": {"content": text}}
     return json.dumps(message, ensure_ascii=False) + "\n"
-
-
-def message_sign(line: bytes) -> str | None:
-    return None
 
 
 def after_turn(job: dict, workdir: Path) -> None:
@@ -330,7 +317,7 @@ def after_turn(job: dict, workdir: Path) -> None:
         if workdir != ACCOUNT.chat_dir or path.stat().st_mtime < day_ago:
             path.unlink(missing_ok=True)
     if job.get("chat") and job.get("session_id"):
-        change_chat(job["session_id"])
+        CHATS.note(job["session_id"])
 
 
 def can_wait(job: dict) -> bool:
@@ -362,8 +349,7 @@ def stream_text(bookkeeping: Path) -> str:
     return "\n".join(text.strip() for text in said.values() if text.strip())[:MAX_RESULT_CHARS]
 
 
-def stream_tail(bookkeeping: Path) -> str:
-    return stream_text(bookkeeping)
+stream_tail = stream_text
 
 
 def stream_activity(bookkeeping: Path) -> list:
@@ -438,21 +424,6 @@ def context_of(payload: dict, bookkeeping: Path | None = None) -> dict | None:
 # --------------------------------------------------------------------------- #
 
 
-def chats() -> dict:
-    stored = read_json(CHATS_PATH, {})
-    return stored if isinstance(stored, dict) else {}
-
-
-def change_chat(session: str, title: str | None = None, forget: bool = False) -> None:
-    with CHATS_LOCK:
-        known = chats()
-        if forget:
-            known.pop(session, None)
-        else:
-            known[session] = {"title": title or (known.get(session) or {}).get("title")}
-        write_json(CHATS_PATH, known)
-
-
 def transcript_path(session: str) -> Path:
     return BRAIN / safe_name(session) / ".system_generated" / "logs" / "transcript.jsonl"
 
@@ -495,41 +466,10 @@ def read_conversation(session: str) -> tuple:
     return turns, notices[-NOTICES_KEPT:]
 
 
-def session_title(session: str) -> str | None:
-    title = (chats().get(session) or {}).get("title")
-    if title:
-        return title
-    turns, _ = read_conversation(session)
-    return next((turn["text"][:200] for turn in turns if turn["role"] == "user"), None)
-
-
-def set_session_title(session: str, title: str) -> bool:
-    change_chat(session, title)
-    return True
-
-
-def list_sessions() -> list:
-    """The console's conversations, newest first."""
-    sessions = []
-    for session, entry in chats().items():
-        turns, _ = read_conversation(session)
-        if not turns:
-            continue
-        first = next((turn["text"] for turn in turns if turn["role"] == "user"), "")
-        title = (entry or {}).get("title")
-        changed = transcript_path(session).stat().st_mtime
-        sessions.append(
-            {
-                "id": session,
-                "title": (title or first or "Untitled")[:200],
-                "custom": bool(title),
-                "preview": first[:300],
-                "messages": len(turns),
-                "updated_at": datetime.fromtimestamp(changed, UTC).isoformat(timespec="seconds"),
-            }
-        )
-    sessions.sort(key=lambda s: s["updated_at"], reverse=True)
-    return sessions
+CHATS = Chats(ACCOUNT, read_conversation, session_stamp)
+session_title = CHATS.title
+set_session_title = CHATS.set_title
+list_sessions = CHATS.listed
 
 
 def delete_session(session: str) -> None:
@@ -537,7 +477,7 @@ def delete_session(session: str) -> None:
     ok, text = ACCOUNT.run([BINARY, "conversations", "clean", "--yes", safe_name(session)])
     if not ok:
         raise ApiError(502, f"agy would not delete {session}: {text[-MAX_ERROR_CHARS:]}")
-    change_chat(session, forget=True)
+    CHATS.forget(session)
 
 
 # --------------------------------------------------------------------------- #
@@ -633,36 +573,12 @@ def refresh_available() -> str | None:
 def install(target: str) -> subprocess.CompletedProcess:
     """Download the newest build, check it, and swap it in whole."""
     manifest = read_manifest()
-    LOCAL_BIN.mkdir(parents=True, exist_ok=True)
-    archive, fresh = LOCAL_BIN / "agy.tar.gz", LOCAL_BIN / "agy.new"
-    try:
-        digest = hashlib.sha512()
-        with (
-            urllib.request.urlopen(manifest["url"], timeout=60) as response,  # noqa: S310
-            archive.open("wb") as file,
-        ):
-            while chunk := response.read(1024 * 1024):
-                digest.update(chunk)
-                file.write(chunk)
-        if digest.hexdigest() != manifest["sha512"]:
-            return subprocess.CompletedProcess([], 1, "", "the download does not match its sha512")
-        with tarfile.open(archive) as tar:
-            member = tar.extractfile("antigravity")
-            if member is None:
-                return subprocess.CompletedProcess([], 1, "", "no program in the archive")
-            with fresh.open("wb") as file:
-                shutil.copyfileobj(member, file)
-        fresh.chmod(0o755)
-        os.replace(fresh, LOCAL_BIN / BINARY)
-    finally:
-        archive.unlink(missing_ok=True)
-        fresh.unlink(missing_ok=True)
+    wrong = install_archive(
+        ACCOUNT, manifest["url"], "antigravity", BINARY, manifest["sha512"], "sha512"
+    )
+    if wrong:
+        return subprocess.CompletedProcess([], 1, "", wrong)
     return subprocess.CompletedProcess([], 0, f"installed {manifest['version']}", "")
-
-
-def refresh_plugins() -> dict | None:
-    """agy has no command that updates a plugin."""
-    return None
 
 
 # --------------------------------------------------------------------------- #

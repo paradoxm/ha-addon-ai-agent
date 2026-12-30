@@ -62,6 +62,7 @@
         agent: $("agent"),
         version: $("r-version"),
         login: $("r-login"),
+        signIn: $("sign-in"),
         skills: $("r-skills"),
         queueReading: $("r-queue"),
         updates: $("r-updates"),
@@ -108,6 +109,10 @@
         settingsOpen: $("settings-open"),
         settings: $("settings-overlay"),
         settingsClose: $("settings-close"),
+        agentsWelcome: $("agents-welcome"),
+        agentsList: $("agents-list"),
+        agentsStatus: $("agents-status"),
+        agentsDone: $("agents-done"),
         mcpList: $("mcp-list"),
         mcpEmpty: $("mcp-empty"),
         usageNote: $("usage-note"),
@@ -146,6 +151,11 @@
     let updateRequested = false;
     let dismissKey = null;
     let controlsBuilt = false;
+    // Until somebody has said which agents they want, the page asks, once each time it opens.
+    let agentsChosen = true;
+    let agentsAsked = false;
+    let agentsTimer = null;
+    let canCompact = true;
     let sessions = [];
     let runningTurn = null;
     let titleEditing = false;
@@ -286,20 +296,35 @@
     }
 
     function renderAgents(health) {
-        els.agent.replaceChildren(...health.agents.map(({ id, name }) => new Option(name, id)));
+        // The last one is no agent but the way to the others.
+        els.agent.replaceChildren(
+            ...health.agents.map(({ id, name }) => new Option(name, id)),
+            new Option(tr("Add an agent…"), ""),
+        );
         els.agent.value = agent;
         els.agent.disabled = false;
         $("agent-name").textContent = health.agent_name;
         for (const link of document.querySelectorAll("[data-terminal]")) {
             link.href = `terminal/${encodeURIComponent(agent)}/`;
         }
+        for (const link of document.querySelectorAll("[data-sign-in]")) link.href = signInAddress(agent);
         $("settings-agent").textContent = `— ${health.agent_name}`;
-        $("hint-sign-in").textContent = health.hints.sign_in;
+        $("tab-permissions").hidden = !health.has_settings;
         $("hint-mcp-add").textContent = health.hints.mcp_add;
         $("hint-memory").textContent = health.hints.memory;
     }
 
+    // The terminal of that agent, with the command that signs in already running.
+    function signInAddress(name) {
+        return `terminal/${encodeURIComponent(name)}/?arg=sign-in`;
+    }
+
     els.agent.addEventListener("change", async () => {
+        if (!els.agent.value) {
+            els.agent.value = agent;
+            openAgents();
+            return;
+        }
         try {
             await post("chat/agent", { agent: els.agent.value });
             followTail = true;
@@ -327,6 +352,8 @@
             if (fallback && !choices.includes(fallback)) choices.unshift(fallback);
             select.replaceChildren(...choices.map((value) => new Option(value, value)));
             select.value = fallback;
+            // Not every agent leaves each of these to choose.
+            select.closest("label").hidden = choices.length === 0;
         }
         renderControlsSummary();
     }
@@ -555,14 +582,20 @@
             els.version.title = els.version.textContent;
             els.login.textContent = health.logged_in ? tr("signed in") : tr("not signed in");
             els.login.className = health.logged_in ? "is-ok" : "is-bad";
+            // There is nothing to sign in to before the download has ended.
+            const canSignIn = Boolean(health.version) && !health.logged_in;
+            els.login.hidden = canSignIn;
+            els.signIn.hidden = !canSignIn;
             els.skills.textContent = health.skills;
             // The running job has already been taken off the queue, so qsize alone
             // reads 0 for the whole run — the one moment you want a number.
             els.queueReading.textContent = health.queued + (health.job_running ? 1 : 0);
             const zone = health.timezone || undefined;
-            if (zone !== houseZone) {
-                // The conversation was drawn before this was known, on the browser's clock.
+            const compacts = health.commands.includes("compact");
+            if (zone !== houseZone || compacts !== canCompact) {
+                // The conversation was drawn before these were known, on the browser's clock.
                 houseZone = zone;
+                canCompact = compacts;
                 loadChat();
             }
             els.updates.textContent = health.auto_update
@@ -572,7 +605,9 @@
             els.updates.title = checked
                 ? tr("Last checked {when}", { when: formatDate(checked) })
                 : tr("Not checked yet this run");
-            els.loginBanner.hidden = health.logged_in;
+            els.loginBanner.hidden = !canSignIn;
+            agentsChosen = health.agents_chosen;
+            if (!agentsChosen && !agentsAsked) openAgents();
 
             scheduleHealth(renderUpdate(health));
 
@@ -640,9 +675,8 @@
     function renderContext({ context: reading, turns }, busy) {
         const context = reading?.window ? reading : null;
         els.context.hidden = !context;
-        els.compact.hidden = context
-            ? context.left_percent >= 50
-            : (turns || []).length < LONG_CONVERSATION;
+        const long = context ? context.left_percent < 50 : (turns || []).length >= LONG_CONVERSATION;
+        els.compact.hidden = !canCompact || !long;
         els.compact.disabled = Boolean(busy);
         if (!context) return;
 
@@ -1333,6 +1367,7 @@
             tab.setAttribute("aria-selected", String(active));
         }
         if (which === "mcp") loadMcp();
+        if (which === "agents") loadAgents();
         if (which in EDITORS) EDITORS[which].open();
         if (which === "usage") loadUsage();
         if (which === "updates") {
@@ -1350,6 +1385,8 @@
 
     function closeSettings() {
         closeSheet(els.settings, els.settingsOpen);
+        // Closed with the ticks as they were: that is an answer too.
+        if (!agentsChosen) chooseAgents([...els.agent.options].map((option) => option.value).filter(Boolean));
     }
 
     els.settingsOpen.addEventListener("click", () => {
@@ -1367,6 +1404,105 @@
     els.settings.addEventListener("click", (event) => {
         if (event.target === els.settings) closeSettings();
     });
+
+    // ------------------------------------------------------------------- agents //
+
+    function openAgents() {
+        agentsAsked = true;
+        if (els.settings.hidden) openSheet(els.settings);
+        showTab("agents");
+        $("tab-agents").focus();
+    }
+
+    function agentState(each) {
+        if (!each.enabled) return "";
+        if (each.updating) return tr("Downloading…");
+        if (each.error) return tr("Could not be downloaded, and is tried again in a few minutes: {error}", each);
+        if (!each.version) return tr("Waiting for the download");
+        return each.logged_in ? tr("Ready, version {version}", each) : tr("Downloaded; now sign in");
+    }
+
+    function agentRow(each) {
+        const row = make("div", each.enabled ? "mcp" : "mcp mcp--off");
+
+        const control = make("label", "switch");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = each.enabled;
+        input.value = each.id;
+        input.setAttribute("aria-label", each.name);
+        input.addEventListener("change", () => {
+            const boxes = [...els.agentsList.querySelectorAll("input")];
+            chooseAgents(boxes.filter((box) => box.checked).map((box) => box.value));
+        });
+        const track = make("span", "switch__track");
+        track.setAttribute("aria-hidden", "true");
+        control.append(input, track);
+
+        const text = make("div", "mcp__text");
+        text.append(make("span", "mcp__name", each.name), make("span", "mcp__summary", tr(each.about)));
+        const state = agentState(each);
+        if (state) {
+            const bad = each.error && !each.updating;
+            text.append(make("span", bad ? "agents__state is-bad" : "agents__state", state));
+        }
+        row.append(control, text);
+        if (each.version && !each.logged_in) {
+            const link = make("a", "ghost", tr("Sign in"));
+            link.href = signInAddress(each.id);
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.setAttribute("aria-label", tr("Sign in to {name}", each));
+            row.append(link);
+        }
+        return row;
+    }
+
+    function renderAgentList({ agents, chosen }) {
+        els.agentsWelcome.hidden = chosen;
+        // Drawn again only when something changed, or a link would vanish under the finger.
+        const drawn = JSON.stringify(agents);
+        if (els.agentsList.dataset.drawn === drawn) return;
+        const held = els.agentsList.contains(document.activeElement) && document.activeElement.value;
+        els.agentsList.dataset.drawn = drawn;
+        els.agentsList.replaceChildren(...agents.map(agentRow));
+        if (held) els.agentsList.querySelector(`input[value="${held}"]`).focus();
+    }
+
+    // Asked again for as long as it is looked at: downloads end and people sign in.
+    async function loadAgents() {
+        clearTimeout(agentsTimer);
+        if (els.settings.hidden || $("pane-agents").hidden) return;
+        try {
+            renderAgentList(await api("agents"));
+        } catch (error) {
+            setStatus(els.agentsStatus, error.message, "bad");
+        }
+        agentsTimer = setTimeout(loadAgents, 3000);
+    }
+
+    async function chooseAgents(enabled) {
+        agentsChosen = true;
+        try {
+            const answer = await api("agents", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled }),
+            });
+            setStatus(els.agentsStatus, "");
+            renderAgentList(answer);
+        } catch (error) {
+            // Back to what is true: the tick was refused.
+            els.agentsList.dataset.drawn = "";
+            setStatus(els.agentsStatus, error.message, "bad");
+            loadAgents();
+        }
+        // The one on show may be the one that went off.
+        await loadChat();
+        loadHealth();
+    }
+
+    els.agentsDone.addEventListener("click", closeSettings);
 
     // ------------------------------------------------------------------- skills //
 
@@ -1545,6 +1681,8 @@
         const format = $(`${key}-format`);
         // As last read or saved: a text that differs from it is somebody's work.
         let known = "";
+        // Some agents keep theirs in TOML, which only the server can check.
+        let json = Boolean(format);
 
         const editor = {
             open: () => {
@@ -1561,6 +1699,10 @@
                     const file = await api(mine(address));
                     text.value = file.text ?? JSON.stringify(file.settings, null, 2);
                     known = text.value;
+                    if (format) {
+                        json = file.kind !== "toml";
+                        format.hidden = !json;
+                    }
                     path.textContent = file.exists === false
                         ? tr("{path} — not written yet", file)
                         : file.path;
@@ -1575,7 +1717,7 @@
             // JSON is checked as it is typed and Save stays out of reach until it
             // parses, rather than being accepted and failing at the server.
             validate: () => {
-                if (!format) {
+                if (!json) {
                     setStatus(status, tr("{count} characters", { count: text.value.length }));
                     saveButton.disabled = false;
                     return;
@@ -1813,7 +1955,11 @@
         try {
             const usage = await api(mine(`usage${refresh ? "?refresh" : ""}`));
             const stops = usage.thresholds || {};
-            if (!usage.available) {
+            const none = usage.code === "no_allowance";
+            if (none) {
+                els.usageNote.textContent =
+                    tr("This agent does not say how much of its plan is used, so nothing stops its work.");
+            } else if (!usage.available) {
                 // A refusal for asking too often is not a sign-in problem, and saying so
                 // sends somebody to the terminal for nothing.
                 const waiting = usage.retry_at
@@ -1833,7 +1979,7 @@
             els.usageNote.classList.toggle("hint--bad", usage.available && !usage.enough);
             // An agent whose plan has no five-hour window shows no empty place for one.
             for (const kind of ["session", "week"]) {
-                $(`usage-${kind}`).hidden = usage.available && !usage[kind];
+                $(`usage-${kind}`).hidden = none || (usage.available && !usage[kind]);
                 showWindow(kind, usage[kind], Number(stops[kind]) || 100);
             }
             const checked = new Date(usage.checked_at);
@@ -1861,7 +2007,10 @@
 
     // Coming back to a page that was left open: the figure may have moved a great deal.
     document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") refreshLimits({ force: true });
+        if (document.visibilityState !== "visible") return;
+        refreshLimits({ force: true });
+        // Whoever comes back may have been signing in.
+        loadHealth();
     });
 
     async function loadVersionDetail({ refresh = false } = {}) {

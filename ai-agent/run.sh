@@ -7,6 +7,15 @@ set -e
 # there yields empty strings, and an empty value would be acted on silently.
 OPTIONS=/data/options.json
 
+# Options from before they had sections. Without the Supervisor there are none to move.
+if [ -n "${SUPERVISOR_TOKEN:-}" ]; then
+    if ! moved="$(python3 /move_options.py)"; then
+        bashio::log.warning "Could not look for options saved by an older version; those are not used."
+    elif [ -n "${moved}" ]; then
+        bashio::log.info "Moved the options of an older version into the sections they are in now."
+    fi
+fi
+
 API_TOKEN="$(jq -r '.api_token // empty' "${OPTIONS}")"
 
 # The first start, or somebody emptied the field to have a new one. Without the Supervisor
@@ -31,7 +40,7 @@ if [ -n "${API_TOKEN}" ] && ! printf '%s' "${API_TOKEN}" | grep -qE '^[A-Za-z0-9
 fi
 
 # The API and nginx always share a token, whatever the options say: the agents run on this
-# very machine, and an open door on localhost would be open to both of them.
+# very machine, and an open door on localhost would be open to each of them.
 UI_TOKEN="${API_TOKEN:-$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')}"
 
 # Ingress traffic arrives from the Supervisor. Its addresses are resolved rather than
@@ -69,9 +78,9 @@ sed -e "s|__API_TOKEN__|${UI_TOKEN}|" \
 
 # Anthropic documents this: Claude Code's native binary needs AVX, which pre-2013
 # processors lack and which a hypervisor may not pass through to the guest. Without it
-# the binary dies with a bare signal that tells nobody why. Antigravity is unaffected.
+# the binary dies with a bare signal that tells nobody why. DeepSeek is run by the same binary.
 if [ "$(uname -m)" = "x86_64" ] && ! grep -qw avx /proc/cpuinfo 2>/dev/null; then
-    bashio::log.error "This CPU reports no AVX support, so Claude Code cannot run here."
+    bashio::log.error "This CPU reports no AVX support, so Claude Code and DeepSeek cannot run here."
     bashio::log.error "On a virtual machine, set the guest CPU type to 'host' so AVX is passed through, then reboot it."
 fi
 
@@ -85,14 +94,16 @@ ADDON_INTERNAL_TOKEN="${UI_TOKEN}" python3 /api.py &
 
 # A terminal for each agent, as that agent's own user and with none of this environment.
 install -d -m 0750 -o root -g www-data /run/terminals
-for agent in claude antigravity; do
-    ttyd --interface "/run/terminals/${agent}.sock" --socket-owner www-data:www-data \
+while IFS=$'\t' read -r agent sign_in; do
+    # --url-arg is for the Sign in button, whose address asks for that one command; shell.sh
+    # looks at what it is given.
+    ttyd --debug 3 --url-arg --interface "/run/terminals/${agent}.sock" --socket-owner www-data:www-data \
         --base-path "/terminal/${agent}" --writable \
         setpriv --reuid "agent-${agent}" --regid "agent-${agent}" --clear-groups --no-new-privs \
         env -i TERM=xterm-256color TZ="${TZ:-UTC}" LANG="${LANG:-C.UTF-8}" \
         USER="agent-${agent}" LOGNAME="agent-${agent}" HOME="/data/home-${agent}" \
-        TMPDIR="/run/agent-${agent}" /shell.sh &
-done
+        TMPDIR="/run/agent-${agent}" SIGN_IN="${sign_in}" /shell.sh < /dev/null &
+done < <(python3 /agents.py)
 
 bashio::log.info "Web UI on ingress"
 exec nginx -g 'daemon off;'

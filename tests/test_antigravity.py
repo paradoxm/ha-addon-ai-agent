@@ -164,17 +164,17 @@ def test_a_title_given_with_the_job_names_the_conversation(addon, client):
 
 
 def test_a_conversation_agy_will_not_delete_stays_listed(addon):
-    addon.agent_antigravity.change_chat("aaaaaaaa-0000-4000-8000-000000000001")
+    addon.agent_antigravity.CHATS.note("aaaaaaaa-0000-4000-8000-000000000001")
 
     with pytest.raises(addon.ApiError):
         addon.agent_antigravity.delete_session("aaaaaaaa-0000-4000-8000-000000000001")
 
-    assert "aaaaaaaa-0000-4000-8000-000000000001" in addon.agent_antigravity.chats()
+    assert "aaaaaaaa-0000-4000-8000-000000000001" in addon.agent_antigravity.CHATS.known()
     # And one with nothing to show is not offered.
     assert not any(
         item["id"].startswith("aaaaaaaa") for item in addon.agent_antigravity.list_sessions()
     )
-    addon.agent_antigravity.change_chat("aaaaaaaa-0000-4000-8000-000000000001", forget=True)
+    addon.agent_antigravity.CHATS.forget("aaaaaaaa-0000-4000-8000-000000000001")
 
 
 def test_an_id_that_is_not_one_reads_as_no_conversation(addon):
@@ -225,12 +225,12 @@ def test_nobody_signed_in_is_said_at_once_and_claude_does_not_step_in(
 
 def test_the_shipped_defaults_are_helium_at_low(addon, client, monkeypatch, tmp_path):
     shipped = (REPO_ROOT / "ai-agent" / "config.yaml").read_text().split("\noptions:\n")[1]
-    options = dict(re.findall(r"^  (\w+): (\S+)$", shipped.split("\nschema:")[0], re.MULTILINE))
-    assert options["default_agent"] == next(iter(addon.AGENTS)) == "antigravity"
+    options = dict(re.findall(r"^ +(\w+): (\S+)$", shipped.split("\nschema:")[0], re.MULTILINE))
+    assert options["default_agent"] == next(iter(addon.AGENTS)) == "claude"
     assert options["antigravity_model"] == addon.agent_antigravity.DEFAULT_MODEL
     assert options["antigravity_effort"] == addon.agent_antigravity.DEFAULT_EFFORT
 
-    monkeypatch.setattr(addon, "DEFAULT_AGENT", options["default_agent"])
+    monkeypatch.setattr(addon, "DEFAULT_AGENT", "antigravity")
     seen = []
     real = addon.agent_antigravity.turn
     monkeypatch.setattr(
@@ -505,12 +505,12 @@ def test_the_sign_in_is_used_now_and_then_so_it_does_not_run_out(addon, monkeypa
     assert len(asked) == 2 and agy.KEEP["due"] > time.monotonic() + agy.KEEP_RETRY_SEC
 
 
-def test_health_describes_the_agent_that_was_asked_about(client):
+def test_health_describes_the_agent_that_was_asked_about(addon, client):
     health = client.get(f"/health{AGY}").json
 
     assert (health["agent"], health["agent_name"]) == ("antigravity", "Antigravity")
     assert health["version"] == "1.6.4" and health["logged_in"] is True
-    assert [agent["id"] for agent in health["agents"]] == ["antigravity", "claude"]
+    assert [agent["id"] for agent in health["agents"]] == list(addon.AGENTS)
     assert "accept-edits" in health["permission_modes"]
 
 
@@ -523,7 +523,7 @@ def release(addon, monkeypatch, tmp_path):
     agy = addon.agent_antigravity
     program = b"#!/bin/sh\necho 1.7.0\n"
     offer = {"member": "antigravity", "kind": tarfile.REGTYPE, "sha512": None}
-    monkeypatch.setattr(agy, "LOCAL_BIN", tmp_path / "bin")
+    monkeypatch.setattr(agy.ACCOUNT, "local_bin", tmp_path / "bin")
 
     def urlopen(url, timeout):
         buffer = io.BytesIO()

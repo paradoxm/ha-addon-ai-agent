@@ -9,7 +9,8 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Script } from "node:vm";
 
 import { JSDOM } from "jsdom";
 
@@ -20,7 +21,10 @@ export const HEALTH = {
     agent: "claude",
     agent_name: "Claude Code",
     agents: [{ id: "claude", name: "Claude Code" }, { id: "antigravity", name: "Antigravity" }],
-    hints: { sign_in: "claude", mcp_add: "claude mcp add", memory: "CLAUDE.md" },
+    agents_chosen: true,
+    commands: ["compact"],
+    has_settings: true,
+    hints: { sign_in: "claude auth login", mcp_add: "claude mcp add", memory: "CLAUDE.md" },
     version: "2.1.228",
     available_version: "2.1.228",
     update_available: false,
@@ -135,7 +139,10 @@ export async function bootConsole(answers = {}, { language = "en-US" } = {}) {
 
     Object.defineProperty(window.navigator, "language", { value: language });
     for (const script of ["words.js", "app.js"]) {
-        window.eval(readFileSync(join(WWW, script), "utf8"));
+        // Under its own name rather than by eval, which is what lets its coverage be measured.
+        const filename = pathToFileURL(join(WWW, script)).href;
+        new Script(readFileSync(join(WWW, script), "utf8"), { filename })
+            .runInContext(dom.getInternalVMContext());
     }
 
     // The page fetches health, skills and the conversation as it starts; letting

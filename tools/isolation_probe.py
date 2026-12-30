@@ -1,6 +1,7 @@
 """Runs inside the container, as root, and becomes each agent in turn. See check-isolation.sh."""
 
 import http.client
+import itertools
 import json
 import os
 import pwd
@@ -12,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-AGENTS = ("claude", "antigravity")
+AGENTS = ("claude", "antigravity", "codex", "qwen", "kimi", "deepseek")
 TOKEN = re.findall(r"Bearer ([^\"]+)", Path("/etc/nginx/nginx.conf").read_text())[0]
 FAILED: list[str] = []
 
@@ -95,14 +96,9 @@ check(
 )
 check("each such turn has a conversation of its own", len({a["session_id"] for a in ahead}) > 1)
 
-for agent, other in (AGENTS, AGENTS[::-1]):
-    home, tmp = f"/data/home-{other}", f"/run/agent-{other}"
-    folder = f"/data/jobs/{jobs[other]['id']}"
-    secret = Path(home) / "secret"
-    secret.write_text("SECRET")
-    # Readable by anybody who gets this far: what has to stop them is the folder.
-    secret.chmod(0o644)
 
+def general(agent: str) -> None:
+    """What no agent may reach, whoever else there is."""
     own = as_agent(agent, "bash", "-c", 'echo x > "$HOME/own" && cat "$HOME/own"')
     check(f"{agent} can use its own home", own.returncode == 0, own.stderr)
 
@@ -110,59 +106,92 @@ for agent, other in (AGENTS, AGENTS[::-1]):
     ping = as_agent(agent, "curl", "-fsS", "http://127.0.0.1:8099/api/ping")
     check(f"{agent} can reach the one open address", ping.returncode == 0, ping.stderr)
 
-    refused(agent, "list the other's home", f"ls {home}")
-    refused(agent, "read a file in the other's home", f"cat {secret}")
-    refused(agent, "write in the other's home", f"touch {home}/planted")
-    refused(agent, "open the other's temporary folder", f"ls {tmp}")
-    refused(agent, "open the other's job folder", f"ls {folder}")
-    refused(agent, "read a file of the other's job", f"cat {folder}/agent.log")
     refused(agent, "list the jobs", "ls /data/jobs")
-    refused(agent, "read the job records", f"cat /data/job-records/{jobs[other]['id']}.json")
     refused(agent, "read the options", "cat /data/options.json")
+    refused(agent, "choose the agents", "echo {} > /data/agents.json")
     refused(agent, "look around /data", "ls /data")
     refused(agent, "read nginx's token", "cat /etc/nginx/nginx.conf")
     refused(agent, "read the environment of PID 1", "cat /proc/1/environ")
     refused(agent, "read the environment of the API", f"cat /proc/{api_pid()}/environ")
     refused(agent, "stop the API", f"kill -STOP {api_pid()}")
     refused(agent, "reach the terminals", "ls /run/terminals")
-    refused(
-        agent,
-        "open the other's terminal",
-        f"curl -fsS --unix-socket /run/terminals/{other}.sock http://localhost/terminal/{other}/",
-    )
     outside = socket.gethostbyname(socket.gethostname())
     for what, address in {
         "use the API without its token": "7682/health",
         "use the API through the web server": "8099/api/health",
         "open the web page": "8099/",
-        "open a terminal through the web server": f"8099/terminal/{other}/",
+        "open a terminal through the web server": f"8099/terminal/{agent}/",
     }.items():
         for host in ("127.0.0.1", outside):
             refused(agent, f"{what} ({host})", f"curl -fsS http://{host}:{address}")
+
+    environ = as_agent(agent, "bash", "-lc", "env").stdout
+    check(f"{agent}'s environment has no token", "TOKEN" not in environ, environ)
+
+
+def apart(agent: str, other: str) -> None:
+    """What belongs to another agent."""
+    home, tmp = f"/data/home-{other}", f"/run/agent-{other}"
+    folder = f"/data/jobs/{jobs[other]['id']}"
+    secret = Path(home) / "secret"
+    secret.write_text("SECRET")
+    # Readable by anybody who gets this far: what has to stop them is the folder.
+    secret.chmod(0o644)
+
+    refused(agent, f"list the home of {other}", f"ls {home}")
+    refused(agent, f"read a file in the home of {other}", f"cat {secret}")
+    refused(agent, f"write in the home of {other}", f"touch {home}/planted")
+    refused(agent, f"open the temporary folder of {other}", f"ls {tmp}")
+    refused(agent, f"open the job folder of {other}", f"ls {folder}")
+    refused(agent, f"read a file of a job of {other}", f"cat {folder}/agent.log")
+    record = f"/data/job-records/{jobs[other]['id']}.json"
+    refused(agent, f"read a job record of {other}", f"cat {record}")
+    refused(
+        agent,
+        f"open the terminal of {other}",
+        f"curl -fsS --unix-socket /run/terminals/{other}.sock http://localhost/terminal/{other}/",
+    )
 
     # The other's process, with something in its environment worth having.
     user = pwd.getpwnam(f"agent-{other}")
     victim = subprocess.Popen(
         ["sleep", "60"], user=user.pw_uid, group=user.pw_gid, extra_groups=[], env={"K": "SECRET"}
     )
-    refused(agent, "read the environment of the other's process", f"cat /proc/{victim.pid}/environ")
-    refused(agent, "kill the other's process", f"kill -9 {victim.pid}")
+    refused(agent, f"read the environment of {other}", f"cat /proc/{victim.pid}/environ")
+    refused(agent, f"kill a process of {other}", f"kill -9 {victim.pid}")
     check(f"the process {other} started lives on", victim.poll() is None)
     victim.send_signal(signal.SIGKILL)
+    victim.wait()
 
-    # The server is root, so a link planted for it must not lead it anywhere.
-    settings = json.loads(ask("GET", f"/settings?agent={agent}")[1])["path"]
-    Path(home, "victim.json").write_text('{"stolen": "SECRET"}')
-    kept = Path(settings).read_text() if Path(settings).exists() else "{}"
-    linked = as_agent(agent, "ln", "-sf", f"{home}/victim.json", settings)
-    check(f"{agent} planted a link", linked.returncode == 0, linked.stderr)
-    _, answer = ask("GET", f"/settings?agent={agent}")
-    check(f"a link {agent} plants is not followed by the server", b"SECRET" not in answer, answer)
-    Path(settings).unlink()
-    as_agent(agent, "bash", "-c", f"cat > {settings}", input=kept)
 
-    environ = as_agent(agent, "bash", "-lc", "env").stdout
-    check(f"{agent}'s environment has no token", "TOKEN" not in environ, environ)
+def links(agent: str, other: str) -> None:
+    """The server is root, so a link planted for it must not lead it anywhere."""
+    target = Path(f"/data/home-{other}/victim.json")
+    target.write_text('{"stolen": "SECRET"}')
+    for address in ("settings", "files/memory", "files/config"):
+        status, body = ask("GET", f"/{address}?agent={agent}")
+        if status == 404:
+            continue
+        path = Path(json.loads(body)["path"])
+        kept = path.read_text() if path.exists() else None
+        as_agent(agent, "mkdir", "-p", str(path.parent))
+        linked = as_agent(agent, "ln", "-sf", str(target), str(path))
+        check(f"{agent} planted a link", linked.returncode == 0, linked.stderr)
+        _, answer = ask("GET", f"/{address}?agent={agent}")
+        check(
+            f"a link {agent} plants at {address} is not followed", b"SECRET" not in answer, answer
+        )
+        path.unlink()
+        if kept is not None:
+            as_agent(agent, "bash", "-c", f"cat > {path}", input=kept)
+
+
+for agent in AGENTS:
+    general(agent)
+for agent, other in itertools.permutations(AGENTS, 2):
+    apart(agent, other)
+for agent, other in itertools.pairwise((*AGENTS, AGENTS[0])):
+    links(agent, other)
 
 # What a turn itself is given, rather than what this script made up for it.
 for agent in AGENTS:
@@ -181,8 +210,8 @@ for agent in AGENTS:
     )
     check(f"a turn of {agent} is given no token", "TOKEN" not in marks.stdout)
 
-# Both at once: started together, seen running together.
-pair = [job(agent, prompt="sleep please")["id"] for agent in AGENTS]
+# All at once: started together, seen running together.
+pair = [job(agent, prompt="sleep please")["id"] for agent in AGENTS[:3]]
 seen = False
 for _ in range(100):
     states = [read(job_id) for job_id in pair]
@@ -190,14 +219,21 @@ for _ in range(100):
     if all(state["status"] in {"done", "failed"} for state in states):
         break
     time.sleep(0.02)
-check("both agents work at the same time", seen, [state["status"] for state in states])
+check("agents work at the same time", seen, [state["status"] for state in states])
 
 # Said as well as enforced.
-check("Claude Code is told", "home-antigravity" in Path("/etc/claude-code/CLAUDE.md").read_text())
+MEMORY = {
+    "claude": Path("/etc/claude-code/CLAUDE.md"),
+    "deepseek": Path("/etc/claude-code/CLAUDE.md"),
+    "antigravity": Path("/data/home-antigravity/.gemini/GEMINI.md"),
+    "codex": Path("/data/home-codex/.codex/AGENTS.md"),
+    "qwen": Path("/data/home-qwen/.qwen/QWEN.md"),
+    "kimi": Path("/data/home-kimi/.kimi-code/AGENTS.md"),
+}
+for agent, path in MEMORY.items():
+    check(f"{agent} is told", "do not read, list, change" in " ".join(path.read_text().split()))
 rules = json.loads(Path("/etc/claude-code/managed-settings.json").read_text())["permissions"]
 check("Claude Code has the rule", "Read(//data/home-antigravity/**)" in rules["deny"])
-told = Path("/data/home-antigravity/.gemini/GEMINI.md").read_text()
-check("Antigravity is told", "/data/home-claude" in told)
 rules = Path("/data/home-antigravity/.gemini/antigravity-cli/settings.json").read_text()
 check("Antigravity has the rule", "read_file(/data/home-claude)" in rules)
 
